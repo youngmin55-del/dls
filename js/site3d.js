@@ -174,11 +174,22 @@ async function build(p, settings, opts, progress) {
 
   const PAR = [], ROAD = [], ROADC = [];
   let sitePts = null;
+  // 지적선을 지형에 딱 붙이기: 변을 잘게 나눠 점마다 지반고를 준다 (지형 격자 절반 간격)
+  const dstep = Math.max(2.5, cell / 2);
+  const drape = (pts, closed) => {
+    const out = [], n = pts.length, m = closed ? n : n - 1;
+    for (let i = 0; i < m; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.ceil(L / dstep));
+      for (let j = 0; j < k; j++) { const x = a[0] + (b[0] - a[0]) * j / k, y = a[1] + (b[1] - a[1]) * j / k; out.push([f1(x), f1(y), f1(zAt(x, y) + 0.08)]); }
+    }
+    if (!closed) { const e = pts[n - 1]; out.push([f1(e[0]), f1(e[1]), f1(zAt(e[0], e[1]) + 0.08)]); }
+    return out;
+  };
   parcels.forEach(ft => {
     const ring = outer(ft.geometry); if (!ring) return;
     const pts = ringLocal(ring); if (pts.length < 3) return;
     const [x, y] = cen(pts); if (!inside(x, y) && !/도$/.test(ft.properties.jibun || '')) return;
-    const z3 = pts.map(c => [f1(c[0]), f1(c[1]), f1(zAt(c[0], c[1]) + 0.05)]);
+    const z3 = drape(pts, true);
     if (sitePnus.includes(ft.properties.pnu)) { if (!O) sitePts = z3; }
     else if (/도$/.test(ft.properties.jibun || '')) {
       // 큰 도로 필지는 블록들이 구멍으로 들어 있다: 구멍 경계선도 그린다
@@ -187,21 +198,23 @@ async function build(p, settings, opts, progress) {
       polys.forEach(pl => pl.forEach(rg => {
         const q = ringLocal(rg); if (q.length < 3) return;
         const inn = q.map(c => inside(c[0], c[1]));
-        if (inn.every(Boolean)) { ROAD.push(q.map(z)); return; }
+        if (inn.every(Boolean)) { ROAD.push(drape(q, true)); return; }
         // 반경 밖으로 나가는 고리는 안쪽 구간만 열린 선으로
         let ch = [];
-        q.concat([q[0]]).forEach((c, k) => { if (inn[k % q.length]) ch.push(z(c)); else { if (ch.length > 1) ROADC.push(ch); ch = []; } });
-        if (ch.length > 1) ROADC.push(ch);
+        q.concat([q[0]]).forEach((c, k) => { if (inn[k % q.length]) ch.push(c); else { if (ch.length > 1) ROADC.push(drape(ch, false)); ch = []; } });
+        if (ch.length > 1) ROADC.push(drape(ch, false));
       }));
     } else PAR.push(z3);
   });
-  if (O) sitePts = loc0.map(c => { const x = c[0] - minX - fx, y = c[1] - minY - fy; return [f1(x), f1(y), f1(zAt(x, y) + 0.05)]; });
+  if (O) sitePts = drape(loc0.map(c => [c[0] - minX - fx, c[1] - minY - fy]), true);
   const BLD = [], ONSITE = [];
+  let unknownFl = 0;
   blds.forEach(ft => {
     const ring = outer(ft.geometry); if (!ring) return;
     const pts = ringLocal(ring); if (pts.length < 3) return;
     const [x, y] = cen(pts); if (!inside(x, y)) return;
-    const fl = Math.max(1, parseInt(ft.properties.gro_flo_co, 10) || 1);
+    let fl = parseInt(ft.properties.gro_flo_co, 10) || 0;
+    if (!fl) { fl = 2; unknownFl++; }   // 층수 미상은 2층으로 가정
     const z0 = Math.min(...pts.map(c => zAt(c[0], c[1])));
     const rec = [f1(z0), f1(fl * FLOOR_H), pts.map(c => [f1(c[0]), f1(c[1])])];
     // 대상 대지 안 기존 건물은 따로 (철거 검토용)
@@ -213,7 +226,7 @@ async function build(p, settings, opts, progress) {
   const CL = step ? [] : contours(Z, nx, ny, cell, gx0, gy0, levels);
 
   const title = `${p.name || p.addr} 반경${R}m`;
-  return { rb: ruby({ title, addr: p.addr, R, IV, step, cell, nx, ny, gx0, gy0, Z, Q, sx, sy, h0, PAR, ROAD, ROADC, sitePts, BLD, ONSITE, CL, zmin }), stats: { parcels: PAR.length + ROAD.length, buildings: BLD.length, h0: Math.round(h0 * 10) / 10, zmin: Math.round(zmin), zmax: Math.round(zmax) } };
+  return { rb: ruby({ title, addr: p.addr, R, IV, step, cell, nx, ny, gx0, gy0, Z, Q, sx, sy, h0, PAR, ROAD, ROADC, sitePts, BLD, ONSITE, CL, zmin }), stats: { parcels: PAR.length + ROAD.length, buildings: BLD.length, unknownFl, h0: Math.round(h0 * 10) / 10, zmin: Math.round(zmin), zmax: Math.round(zmax) } };
 }
 
 function pip(x, y, poly) {
@@ -235,7 +248,7 @@ function ruby(d) {
     `# 디엘에스 기획설계 — ${d.addr} 반경 ${d.R}m 대지 모델`,
     `# 지형: ${d.step ? '계단식' : '면'} · 등고선 간격 ${d.IV}m · 대지 표고 약 ${Math.round(d.h0 * 10) / 10}m 를 0m로 둠`,
     '# 자료: 브이월드 연속지적도·도로명주소 건물(지상층수 × 3.3m), 지형은 AWS Terrain Tiles(SRTM 등 공개 DEM, 약 30m 해상도)',
-    '# 스케치업 2018: 윈도우 > Ruby 콘솔 > load "파일 전체 경로"  → 이 파일 옆에 같은 이름의 .skp 가 저장됩니다',
+    '# 스케치업에 DLS 기획설계 확장이 켜져 있으면 내려받는 즉시 .skp 로 바뀌어 프로젝트 검토 폴더(또는 다운로드 폴더)에 저장됩니다',
     '',
     'model = Sketchup.active_model',
     "model.start_operation('DLS 대지 모델', true)",
@@ -375,7 +388,7 @@ async function run(p, settings, download, toast) {
   try {
     const r = await build(p, settings, { radius: p.s3Radius || 1000, interval: p.s3Int || 5, mode: p.s3Mode === '면' ? 'surface' : 'step', buildings: p.s3Bld !== '제외' }, msg);
     download(`${p.name || '대지'}_반경${p.s3Radius || 1000}m_대지모델.rb`, r.rb);
-    msg(`지적 ${r.stats.parcels.toLocaleString()}필지 · 건물 ${r.stats.buildings.toLocaleString()}동 · 표고 ${r.stats.zmin}~${r.stats.zmax}m (대지 0m)`);
+    msg(`지적 ${r.stats.parcels.toLocaleString()}필지(지형에 붙임) · 주변 건물 ${r.stats.buildings.toLocaleString()}동${r.stats.unknownFl ? ` (층수 미상 ${r.stats.unknownFl}동은 2층 가정)` : ''} · 표고 ${r.stats.zmin}~${r.stats.zmax}m (대지 0m)`);
     toast('스케치업 대지 모델을 내려받았습니다');
   } catch (e) { msg(''); toast('대지 모델 실패: ' + e.message); }
   finally { if (btn) btn.disabled = false; }
