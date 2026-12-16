@@ -258,12 +258,12 @@ function planSvg(p, a, label, theme) {
     }
     return out + ex.map(b => `<polygon points="${P(b.pts)}" fill="none" stroke="${C.top}" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('');
   })()}
-  ${D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
+  ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
   ${fp.map(r => R(r, `fill="${C.fill}" stroke="${C.fill}" stroke-width=".5" ${line}`)).join('')}
   ${segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
   ${segs(fp, `stroke="${C.bld}" stroke-width="2.6" stroke-linecap="square"`)}
   ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}
-  ${D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on) ? '' : a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
+  ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
   <g transform="translate(${x1 - fs * 1.6} ${y0 + fs * 1.4})"><path d="M0 ${-fs} L${fs * 0.45} ${fs * 0.5} L0 ${fs * 0.2} L${-fs * 0.45} ${fs * 0.5} Z" fill="${C.txt}"/><text y="${fs * 1.6}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle">N</text></g>
   <g transform="translate(${x0 + fs} ${y1 - fs * 1.2})"><line x1="0" y1="0" x2="${bar}" y2="0" stroke="${C.txt}" stroke-width="1.5" ${line}/><line x1="0" y1="${-fs * .3}" x2="0" y2="${fs * .3}" stroke="${C.txt}" ${line}/><line x1="${bar}" y1="${-fs * .3}" x2="${bar}" y2="${fs * .3}" stroke="${C.txt}" ${line}/><text x="${bar + fs * .4}" y="0" font-size="${fs * .75}" fill="${C.txt}" dominant-baseline="middle">${bar}m</text></g></svg>`;
 }
@@ -496,6 +496,18 @@ document.addEventListener('input', e => {
   clearTimeout(box._t); box._t = setTimeout(() => { p.repEdit = { html: box.innerHTML, at: new Date().toISOString() }; save(); }, 400);
 });
 function reportFindings(p, c) {
+  if (exOnlyP(p) && D.change && p.bld && p.bld.title.length) {   // 대수선·용도변경: 최대 규모·대안 대신 변경 검토 결론
+    const F = [], a = c.alt, t = p.bld.title[0], R = D.change.rows(p, D), V = D.change.verdict(p, R, a), pc = a.parkChg;
+    V.forEach(v => F.push(`<b>${h(v[1])}</b> — ${h(v[2])}`));
+    const ch = R.filter(r => r.to);
+    F.push(`<b>층별 변경</b> — ${ch.length ? ch.map(r => `${h(r.f.name)} ${h(r.f.use)} → ${h(r.to.name)} (${num(r.f.area, 1)}㎡, ${h(r.pr.t.split(' (')[0])})`).join(' · ') : '변경할 층의 용도를 아직 고르지 않았습니다'}`);
+    F.push(`<b>주차</b> — 현재 ${t.park != null ? t.park + '대' : '-'} · 법정 변경 전 ${pc ? pc.before : a.parking.need}대${pc ? ` → 변경 후 ${pc.after}대: ${pc.exempt ? `추가 확보 면제 (사용승인 ${pc.yrs}년 경과·연면적 1천㎡ 미만, 주차장법 시행령 제6조④1호)` : pc.add ? pc.add + '대 추가 확보 필요' : '추가 없음'}` : ''}`);
+    F.push(`<b>기존 건축물</b> — ${h(t.use)} 지하${t.down}/지상${t.up}층 · 연면적 ${num(t.tot, 1)}㎡ · 건축면적 ${num(t.arch, 1)}㎡ · 사용승인 ${h(t.apr || '-')} · ${h(t.str || '')}`);
+    const ck = p.exChk || {}, left = D.change.CHECKS.filter(x => !ck[x[0]]);
+    if (left.length) F.push(`<b>사전 확인 남음</b> — ${left.slice(0, 5).map(x => h(x[1].split(' (')[0])).join(', ')}${left.length > 5 ? ` 외 ${left.length - 5}건` : ''}`);
+    F.push(`<b>공사비·기간</b> — 개략 ${num(c.cost.total)}만원 (실내공사 ${num((c.cost.items[0] || [])[2] || 0)} · 대수선 보강 ${num((c.cost.items[1] || [])[2] || 0)}), 조사~사용승인 약 ${c.sch.total}개월`);
+    return F;
+  }
   const a = c.alt, A = c.alts, F = [];
   const best = A.reduce((m, x) => (x.gfa > m.gfa ? x : m), A[0]);
   const fit = A.filter(x => x.parking.cap >= x.parking.need).reduce((m, x) => (!m || x.gfa > m.gfa ? x : m), null);
@@ -519,10 +531,10 @@ function reportPages(p, c) {
   const pages = [
     ['검토 요약', `<div class="pgrid"><div><table class="pt"><tr><th>소재지</th><td>${h(p.addr)}</td></tr><tr><th>대지면적</th><td>${num(p.area, 1)}㎡ (${num(p.area / D.PY, 1)}평) · ${h(p.jimok)}</td></tr><tr><th>용도지역</th><td>${h(p.zone)}${p.district ? ' · ' + h(p.district) : ''}</td></tr><tr><th>접도</th><td>${[['남', p.roadS], ['북', p.roadN], ['동', p.roadE], ['서', p.roadW]].filter(r => +r[1]).map(r => `${r[0]}측 ${r[1]}m`).join(', ') || '없음'}</td></tr><tr><th>건축구분</th><td>${h((p.kinds || ['신축']).join('·'))}</td></tr></table>
       <h4 class="ph4">검토 결론</h4><ol class="pfind">${reportFindings(p, c).map(x => `<li>${x}</li>`).join('')}</ol></div>
-      <div class="pfig">${planSvg(p, a, '대지', 'print')}<p class="pcap">${h(a.name)} 배치 — 굵은 선: 건물 외곽, 점선: 최상층, 일점쇄선: 대지경계</p></div></div>`],
+      <div class="pfig">${planSvg(p, a, '대지', 'print')}<p class="pcap">${exOnlyP(p) ? `기존 건축물 배치 — 굵은 선: 기존 건물${(p.bldPolys || []).some(b => b.tr) ? '(세움터 건축물현황도)' : '(국토부 건물도형)'}, 빗금: 대지 안 공지, 숫자: 벽~경계 거리, 일점쇄선: 대지경계(지적)` : `${h(a.name)} 배치 — 굵은 선: 건물 외곽, 점선: 최상층, 일점쇄선: 대지경계`}</p></div></div>`],
     ['배치 대안 비교', `<div class="p3">${c.alts.map(x => `<div><b class="pal">${h(x.name)}</b><div class="pfig sm">${planSvg(p, x, x.name, 'print')}</div><p class="pcap">${h(x.desc)}</p></div>`).join('')}</div>
       <table class="pt mt">${['대안', '층수', '건축면적', '연면적', '건폐율', '용적률', '주차(가능/법정)', '개략공사비'].map(x => `<th>${x}</th>`).join('')}${c.alts.map(x => `<tr${x.i === a.i ? ' class="sel"' : ''}><td><b>${h(x.name)}</b></td><td>${x.floors.length}층</td><td>${num(x.ba, 1)}㎡</td><td>${num(x.gfa, 1)}㎡</td><td>${x.bcr}%</td><td>${x.far}%</td><td>${x.parking.cap} / ${x.parking.need}대</td><td>${num(D.costs(p, x, db.settings).items[0][2])}만원</td></tr>`).join('')}</table>`],
-    D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p) ? ['기존 건축물 층별 현황 · 용도', p.bld ? `<div class="pgrid"><div>${D.bldreg.floorsTable(p, D, true)}</div><div class="pfig">${planSvg(p, a, '기존', 'print')}<p class="pcap">기존 건축물 외곽(브이월드 건물 자료)을 대지경계에 겹친 현황</p></div></div>` : '<p>건축물대장을 불러오지 않았습니다.</p>'] :
+    D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p) ? ['기존 건축물 층별 현황 · 용도', p.bld ? `<div class="pgrid"><div>${D.bldreg.floorsTable(p, D, true)}</div><div class="pfig">${planSvg(p, a, '기존', 'print')}<p class="pcap">기존 건물선(세움터 현황도 또는 국토부 건물도형)을 지적 경계에 겹친 현황</p></div></div>` : '<p>건축물대장을 불러오지 않았습니다.</p>'] :
     [`규모 · 일조 (${h(a.name)})`, `<div class="pgrid"><div><table class="pt">${['층', '용도', '바닥면적', '높이'].map(x => `<th>${x}</th>`).join('')}${[...a.floors].reverse().map(f => `<tr><td>${f.f}F</td><td>${h(f.use)}</td><td>${num(f.area, 1)}㎡</td><td>${num(f.z1, 1)}m</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td>${num(a.gfa, 1)}㎡</td><td></td></tr></table>
       <table class="pt mt"><tr><th>건축면적</th><td>${num(a.ba, 1)}㎡</td><th>건폐율</th><td>${a.bcr}% (법정 ${a.maxBcr}%)</td></tr><tr><th>연면적</th><td>${num(a.gfa, 1)}㎡</td><th>용적률</th><td>${a.far}% (법정 ${a.maxFar}%)</td></tr><tr><th>최고높이</th><td>${a.height}m</td><th>주차</th><td>법정 ${a.parking.need}대</td></tr></table></div>
       <div class="pfig inv">${sunSvg(p, a)}<p class="pcap">정북방향 일조사선 단면 (왼쪽 남 · 오른쪽 북)</p></div></div>`],
