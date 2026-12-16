@@ -63,7 +63,14 @@ async function createProject(p) {
   return { path: [NEW_CAT, yr, name], h: await yh.getDirectoryHandle(name, { create: true }) };
 }
 
+// 연결한 폴더가 D:\01 Projects 가 아니라 프로젝트 폴더 하나일 때: 그 폴더를 프로젝트 폴더로 쓴다
+const isProjectsRoot = () => !!root && /projects/i.test(root.name);
+function rootIsProject(p) {
+  const k = keyOf(p.addr);
+  return !!(root && k && !isProjectsRoot() && hasJibun(root.name, k.jibun));
+}
 async function projectDir(p) {
+  if (rootIsProject(p)) return { path: [], h: root };
   // 저장해 둔 경로가 있으면 그대로
   if (Array.isArray(p.folderPath) && p.folderPath.length) {
     try { let h = root; for (const n of p.folderPath) h = await h.getDirectoryHandle(n); return { path: p.folderPath, h }; } catch (e) { /* 옮겨졌으면 다시 찾기 */ }
@@ -101,6 +108,8 @@ async function dirPath(project, saveProject) {
     const pd = await projectDir(project);
     if (JSON.stringify(project.folderPath) !== JSON.stringify(pd.path)) { project.folderPath = pd.path; if (saveProject) saveProject(); }
     await pd.h.getDirectoryHandle(SUB, { create: true });
+    // 스케치업에 넘길 전체 경로는 D:\01 Projects 를 연결했을 때만 알 수 있다
+    if (!isProjectsRoot()) return null;
     return [...pd.path, SUB];
   } catch (e) { return null; }
 }
@@ -110,8 +119,9 @@ function card() {
    <p style="color:var(--sub);margin:6px 0 10px;font-size:13.5px">연결하면 출력 파일이 해당 프로젝트 폴더 안 <b>검토</b> 폴더에 바로 저장됩니다. 지번으로 <b>${label ? h(label) : 'D:\\01 Projects'}\\분류\\연도\\번호 동 지번</b> 폴더를 찾고(계획프로젝트·최근 연도 우선), 없으면 02 계획프로젝트\\올해\\다음 번호로 새로 만듭니다.</p>
    <p style="color:var(--sub);margin:0 0 10px;font-size:13.5px">스케치업 버튼은 스크립트를 내려받고, 켜져 있는 스케치업(DLS 기획설계 확장 설치됨)이 몇 초 안에 이 검토 폴더에 <b>.skp</b> 로 저장합니다.</p>
    ${supported() ? `<div class="row"><button class="btn${label ? ' g' : ''}" data-fd="connect">${label ? '다른 폴더로 바꾸기' : 'D:\\01 Projects 연결'}</button>${label ? `<span class="chip ok" style="align-self:center">연결됨 · ${h(label)}</span><button class="btn g" data-fd="forget">연결 해제</button>` : ''}</div>`
-    : '<p class="sample" style="margin:0">이 기기에서는 내려받기 폴더에 저장됩니다. 폴더 연결은 PC의 크롬·엣지에서 할 수 있습니다.</p>'}</div>`;
+    : '<p class="sample" style="margin:0">이 기기에서는 내려받기 폴더에 저장됩니다. 폴더 연결은 PC의 크롬·엣지에서 할 수 있습니다.</p>'}${warn()}</div>`;
 }
+const warn = () => (root && !/projects/i.test(root.name) ? `<p class="sample" style="margin:10px 0 0;color:#f2c46b">지금 연결된 폴더는 <b>${h(root.name)}</b> 입니다. <b>D:\\01 Projects</b> 폴더 자체를 연결해야 모든 프로젝트의 검토 폴더를 찾고, 스케치업 파일도 검토 폴더에 저장됩니다.</p>` : '');
 const pathLine = p => (Array.isArray(p.folderPath) && p.folderPath.length ? `${label || 'D:\\01 Projects'}\\${p.folderPath.join('\\')}\\${SUB}` : '');
 
 function init(ctx) {

@@ -23,6 +23,24 @@ module DLS
       File.join(Dir.home, 'Downloads')
     end
 
+    EXTS = %w[.dlsskp .rb]
+    # 다운로드 폴더의 DLS 스크립트 목록 (한글 사용자 폴더: UTF-8 / 시스템 인코딩 둘 다 시도)
+    def self.candidates
+      dir = downloads
+      found = []
+      [dir, (dir.encode(Encoding.find('locale')) rescue nil)].compact.uniq.each do |d|
+        begin
+          Dir.entries(d).each do |n|
+            n8 = (n.encoding == Encoding::UTF_8 ? n : (n.encode('UTF-8') rescue n.dup.force_encoding('UTF-8')))
+            next unless EXTS.include?(File.extname(n8).downcase)
+            found << File.join(dir, n8)
+          end
+        rescue
+        end
+      end
+      found.uniq
+    end
+
     def self.read_utf8(path)
       s = File.open(path, 'rb') { |f| f.read }.force_encoding('UTF-8')
       s.sub(/\A\uFEFF/, '')
@@ -40,17 +58,23 @@ module DLS
     def self.convert(path)
       code = read_utf8(path)
       return nil unless code[0, 400].include?(MARK)
-      dest = (code[/^# DLS-SAVE: (.+)$/, 1] || '').strip
-      dest = path.sub(/\.rb\z/i, '.skp') if dest.empty?
+      dest = (code[/^# DLS-SAVE: (.+?)\r?$/, 1] || '').strip
+      fallback = path.sub(/\.(rb|dlsskp)\z/i, '.skp')
+      dest = fallback if dest.empty?
+      # 저장 폴더 만들기, 안 되면 다운로드 폴더
+      begin
+        require 'fileutils'
+        FileUtils.mkdir_p(File.dirname(dest))
+        raise 'no dir' unless File.directory?(File.dirname(dest))
+      rescue Exception
+        dest = fallback
+      end
+      # 스크립트 안의 작업 단위는 이 변환 하나로 묶는다 (모델 객체는 건드리지 않고 글자만 바꿈)
+      code = code.gsub(/\bmodel\.start_operation\([^)]*\)/, 'nil').gsub(/\bmodel\.commit_operation\b/, 'nil')
       model = Sketchup.active_model
-      blank = model.path.to_s.empty? && model.entities.length == 0 && !model.modified?
+      blank = model.path.to_s.empty? && model.entities.length <= 1 && !model.modified?
       before = model.active_entities.to_a
       model.start_operation('DLS 변환', true)
-      # 스크립트 안의 작업 단위는 이 변환 안에 묶는다
-      orig_start = Sketchup::Model.instance_method(:start_operation)
-      orig_commit = Sketchup::Model.instance_method(:commit_operation)
-      model.define_singleton_method(:start_operation) { |*a| true }
-      model.define_singleton_method(:commit_operation) { |*a| true }
       ENV['DLS_JOB'] = '1'
       ok = false
       begin
@@ -59,12 +83,10 @@ module DLS
         unless made.empty?
           grp = model.active_entities.add_group(made)
           ok = grp.to_component.definition.save_as(dest)
-          grp.erase! if grp.valid?            # 현재 모델에서 지움 (되돌리기와 이중 안전장치)
         end
       ensure
         ENV.delete('DLS_JOB')
-        class << model; remove_method :start_operation rescue nil; remove_method :commit_operation rescue nil; end
-        model.abort_operation
+        model.abort_operation                 # 현재 모델은 원래대로
       end
       raise '저장하지 못했습니다' unless ok
       Sketchup.open_file(dest) if blank
@@ -75,9 +97,7 @@ module DLS
       return if @busy
       @busy = true
       begin
-        dir = downloads
-        Dir.glob(File.join(dir, '*.rb')).each do |f|
-          f = f.dup.force_encoding('UTF-8')
+        candidates.each do |f|
           next if done?(f)
           mt = File.mtime(f) rescue next
           next if mt < @started - 3600       # 스케치업이 꺼져 있던 1시간 안의 것까지만
@@ -100,7 +120,7 @@ module DLS
     end
 
     def self.manual
-      path = UI.openpanel('DLS 스크립트(.rb) 선택', downloads, 'DLS 스크립트 (*.rb)|*.rb||')
+      path = UI.openpanel('DLS 스크립트 선택', downloads, 'DLS 스크립트 (*.dlsskp;*.rb)|*.dlsskp;*.rb||')
       return unless path
       path = path.dup.force_encoding('UTF-8')
       begin
@@ -113,7 +133,7 @@ module DLS
 
     unless file_loaded?(__FILE__)
       m = UI.menu('Plugins').add_submenu('DLS 기획설계')
-      m.add_item('스크립트 불러오기 (.rb → .skp)') { manual }
+      m.add_item('스크립트 불러오기 (→ .skp)') { manual }
       m.add_item('다운로드 폴더 지금 확인') { scan }
       UI.start_timer(3, true) { scan }
       file_loaded(__FILE__)

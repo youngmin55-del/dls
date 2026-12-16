@@ -498,7 +498,8 @@ async function skpDownload(name, data) {
   }
   // 저장 위치를 스크립트 둘째 줄에 적어 둔다 (스케치업 확장이 읽음)
   if (dest) data = data.replace(/^([^\n]*\n)/, `$1# DLS-SAVE: ${dest}\r\n`);
-  dl(name, data, 'text/plain');
+  // 엣지·크롬은 .rb 를 '확인되지 않음'으로 막아 두므로 전용 확장자로 받는다 (스케치업 DLS 확장이 처리)
+  dl(name.replace(/\.rb$/i, '.dlsskp'), data, 'application/octet-stream');
   setTimeout(() => toast(dest ? '스케치업이 켜져 있으면 몇 초 안에 검토 폴더에 .skp 로 저장됩니다' : '스케치업이 켜져 있으면 몇 초 안에 다운로드 폴더에 .skp 로 저장됩니다'), 400);
 }
 function dl(name, data, type) {
