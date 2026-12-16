@@ -158,5 +158,31 @@ async function load(ctx) {
   catch (err) { ctx.toast('건축물대장 조회 실패: ' + err.message); }
 }
 
-g.DLS = Object.assign(g.DLS || {}, { bldreg: { KINDS, kindFields, fetch: fetchReg, card, init, existing, procedure, groupOf, useOfRow } });
+// 규모검토·보고서용: 기존 건축물 층별 현황 (대장) + 변경 용도
+const grows = p => (p.kinds || []).some(k => /증축|개축|재축/.test(k));
+function floorsTable(p, D, print) {
+  const b = p.bld; if (!b || !b.floors.length) return '';
+  const chg = (p.kinds || []).some(k => /용도변경|리모델링/.test(k));
+  const head = ['층', '구조', '대장 용도', '별표1 용도 · 시설군', '면적(㎡)'].concat(chg ? ['변경 후 용도', '절차'] : []);
+  const rows = [...b.floors.map((f, i) => [f, i])].reverse().map(([f, i]) => {
+    const to = (p.chg || {})[i] || '', pr = procedure(f.law, to);
+    const r = [`<b>${h(f.name)}</b>`, h(f.str || ''), h(f.use) + (f.etc ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${h(f.etc)}</small>` : ''), h(f.law || '-') + (groupOf(f.law) ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${GROUPS[groupOf(f.law)]}</small>` : ''), fmt(f.area)];
+    return chg ? r.concat([to ? `<b>${h(to)}</b>` : '<span style="opacity:.6">변경 없음</span>', to && to !== f.law ? h(pr.t.replace(/\s*\(.*$/, '')) : '']) : r;
+  });
+  const up = b.floors.filter(f => f.gb !== '지하').reduce((t, f) => t + f.area, 0), dn = b.floors.filter(f => f.gb === '지하').reduce((t, f) => t + f.area, 0);
+  const tr = r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  return `<table class="${print ? 'pt' : 'stack'}" style="width:100%"><thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(tr).join('')}<tr class="sum"><td><b>합계</b></td><td></td><td colspan="2">지상 ${fmt(up)}㎡ · 지하 ${fmt(dn)}㎡</td><td><b>${fmt(up + dn)}</b></td>${chg ? '<td></td><td></td>' : ''}</tr></tbody></table>`;
+}
+function scaleCard(p, D) {
+  if (!existing(p)) return '';
+  const b = p.bld;
+  if (!b) return `<div class="card" style="margin-bottom:14px"><div class="ttl"><h3>기존 건축물 층별 현황</h3><button class="btn g" data-act="bldreg">건축물대장 불러오기</button></div><p style="margin:0;color:var(--sub)">${h((p.kinds || []).join('·'))} 검토는 기존 건축물대장 기준입니다. 대장을 불러오면 층별 용도·면적이 여기에 들어갑니다.</p></div>`;
+  const t = b.title.filter(x => x.main !== '부속건축물'), area = +p.area || 0, lim = D.zoneLimit(p.zone, p.area);
+  const arch = t.reduce((s, x) => s + x.arch, 0), tot = t.reduce((s, x) => s + x.tot, 0), far = t.reduce((s, x) => s + (x.far || x.tot), 0), m = t[0] || {};
+  const k = (l, v, u, sub) => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v} <small>${u || ''}</small></div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
+  return `<div class="grid g4" style="margin-bottom:14px">${k('기존 건축면적', fmt(arch), '㎡', area ? `건폐율 ${n1(arch / area * 100)}% / 법정 ${lim[0]}%` : '')}${k('기존 연면적', fmt(tot), '㎡', area ? `용적률 ${n1(far / area * 100)}% / 법정 ${lim[1]}%` : '')}${k('규모', `B${m.down || 0} / ${m.up || 0}F`, '', h(m.etcStr || m.str || ''))}${k('사용승인', h(m.apr || '-'), '', `내진설계 ${h(m.quake || '-')}`)}</div>
+  <div class="card" style="margin-bottom:14px"><div class="ttl"><h3>기존 건축물 층별 현황 · 용도</h3><span class="chip">건축물대장 ${h(b.date)}</span></div>${floorsTable(p, D)}
+  <p class="sample" style="margin:10px 0 0">변경할 용도는 대지정보 탭의 건축물대장 카드에서 층마다 고릅니다.${grows(p) ? ' 아래는 증축 검토용 신축 매스입니다.' : ''}</p></div>`;
+}
+g.DLS = Object.assign(g.DLS || {}, { bldreg: { floorsTable, scaleCard, grows, KINDS, kindFields, fetch: fetchReg, card, init, existing, procedure, groupOf, useOfRow } });
 })(typeof window !== 'undefined' ? window : globalThis);

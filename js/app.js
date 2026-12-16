@@ -469,6 +469,7 @@ function reportPages(p, c) {
       <div class="pfig">${planSvg(p, a, '대지', 'print')}<p class="pcap">${h(a.name)} 배치 — 굵은 선: 건물 외곽, 점선: 최상층, 일점쇄선: 대지경계</p></div></div>`],
     ['배치 대안 비교', `<div class="p3">${c.alts.map(x => `<div><b class="pal">${h(x.name)}</b><div class="pfig sm">${planSvg(p, x, x.name, 'print')}</div><p class="pcap">${h(x.desc)}</p></div>`).join('')}</div>
       <table class="pt mt">${['대안', '층수', '건축면적', '연면적', '건폐율', '용적률', '주차(가능/법정)', '개략공사비'].map(x => `<th>${x}</th>`).join('')}${c.alts.map(x => `<tr${x.i === a.i ? ' class="sel"' : ''}><td><b>${h(x.name)}</b></td><td>${x.floors.length}층</td><td>${num(x.ba, 1)}㎡</td><td>${num(x.gfa, 1)}㎡</td><td>${x.bcr}%</td><td>${x.far}%</td><td>${x.parking.cap} / ${x.parking.need}대</td><td>${num(D.costs(p, x, db.settings).items[0][2])}만원</td></tr>`).join('')}</table>`],
+    D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p) ? ['기존 건축물 층별 현황 · 용도', p.bld ? `<div class="pgrid"><div>${D.bldreg.floorsTable(p, D, true)}</div><div class="pfig">${planSvg(p, a, '기존', 'print')}<p class="pcap">기존 건축물 외곽(브이월드 건물 자료)을 대지경계에 겹친 현황</p></div></div>` : '<p>건축물대장을 불러오지 않았습니다.</p>'] :
     [`규모 · 일조 (${h(a.name)})`, `<div class="pgrid"><div><table class="pt">${['층', '용도', '바닥면적', '높이'].map(x => `<th>${x}</th>`).join('')}${[...a.floors].reverse().map(f => `<tr><td>${f.f}F</td><td>${h(f.use)}</td><td>${num(f.area, 1)}㎡</td><td>${num(f.z1, 1)}m</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td>${num(a.gfa, 1)}㎡</td><td></td></tr></table>
       <table class="pt mt"><tr><th>건축면적</th><td>${num(a.ba, 1)}㎡</td><th>건폐율</th><td>${a.bcr}% (법정 ${a.maxBcr}%)</td></tr><tr><th>연면적</th><td>${num(a.gfa, 1)}㎡</td><th>용적률</th><td>${a.far}% (법정 ${a.maxFar}%)</td></tr><tr><th>최고높이</th><td>${a.height}m</td><th>주차</th><td>법정 ${a.parking.need}대</td></tr></table></div>
       <div class="pfig inv">${sunSvg(p, a)}<p class="pcap">정북방향 일조사선 단면 (왼쪽 남 · 오른쪽 북)</p></div></div>`],
@@ -791,6 +792,7 @@ document.addEventListener('change', e => {
 PAGES.outs = () => (D.outs ? D.outs.page() : '');
 { const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
+{ const _scale = S.scale; S.scale = (p, c) => (D.bldreg && D.bldreg.existing(p) ? D.bldreg.scaleCard(p, D) + (D.bldreg.grows(p) ? _scale(p, c) : '') : _scale(p, c)); }
 { const _law = S.law; S.law = (p, c) => _law(p, c) + (D.kbclaw ? D.kbclaw.card(p, c.alt) : ''); }
 { const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
 if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
