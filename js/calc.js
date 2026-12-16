@@ -112,8 +112,8 @@ function trimTo(rs, target) {
   return cut(hi);
 }
 
-const ALT_NAMES = ['A안 · 건폐율 최대형', 'B안 · ㄱ자 마당형', 'C안 · 필로티 주차형'];
-const ALT_DESC = ['실제 대지 형상을 따라 법정 건폐율까지 채움 (북쪽부터, 남측 여유)', '서측 날개로 마당을 감싸는 배치', '1층을 필로티 주차로 쓰고 상부에 면적 확보'];
+const ALT_NAMES = ['A안 · 법정 최대형', 'B안 · 주차 충족 마당형', 'C안 · 필로티 주차형'];
+const ALT_DESC = ['대지 형상대로 법정 건폐율을 채우고 일조사선·높이 한도까지 올려 용적률 최대 (주차는 별도 확보 필요할 수 있음)', '남측 마당에 주차를 두고, 법정 주차 대수를 맞출 수 있는 최대 층수까지', '1층 필로티 주차 + 상부 최대, 법정 주차 대수를 맞출 수 있는 최대 층수까지'];
 
 // 실제 대지 경계(브이월드 지적)에서 이격을 뺀 건축 가능 영역을 0.5m 칸으로 나눈다
 const pipC = (x, y, pl) => { let c = false; for (let i = 0, j = pl.length - 1; i < pl.length; j = i++) { const [xi, yi] = pl[i], [xj, yj] = pl[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
@@ -153,9 +153,18 @@ function polyCells(p) {
     const bnd = top + (nE && nE.road ? (+p.roadN || 0) : 0);
     cols.push([r1(x), r1(best[0]), r1(x + cw), r1(best[1]), r1(bnd), nE && nE.road ? 1 : 0, r1(top)]);
   }
-  // 같은 범위의 이웃 칸은 합친다
-  const out = [];
-  cols.forEach(c => { const l = out[out.length - 1]; if (l && Math.abs(l[2] - c[0]) < 1e-6 && Math.abs(l[1] - c[1]) < 0.11 && Math.abs(l[3] - c[3]) < 0.11 && Math.abs(l[4] - c[4]) < 0.11 && l[5] === c[5]) l[2] = c[2]; else out.push(c.slice()); });
+  // 실제 배치처럼: 이웃 칸을 묶어 사각형 덩어리로 (경사 경계는 1.2m 이내 계단만 허용), 좁은 자투리(폭 2m·깊이 3m 미만)는 버림
+  const T = 1.2, out = [];
+  let band = null, members = [];
+  const flush = () => { if (band && band[2] - band[0] >= 2 && band[3] - band[1] >= 3) out.push(band.map(r1)); band = null; members = []; };
+  cols.forEach(c => {
+    if (band && Math.abs(band[2] - c[0]) < 1e-6 && c[5] === band[5]) {
+      const lo = Math.max(band[1], c[1]), hi = Math.min(band[3], c[3]);
+      if (hi - lo >= 3 && [...members, c].every(m => m[3] - hi <= T && lo - m[1] <= T)) { band = [band[0], lo, c[2], hi, Math.min(band[4], c[4]), band[5], Math.min(band[6], c[6])]; members.push(c); return; }
+    }
+    flush(); band = c.slice(); members = [c];
+  });
+  flush();
   _pf.k = key; _pf.v = out;
   return out;
 }
@@ -208,14 +217,21 @@ function footprint(p, e, maxBA, i) {
   return topUp(p, [[x0, yN - dep, x0 + w, yN]], maxBA);
 }
 
+// 층수: '층수 자동'이면 용적률·사선·높이·층수 한도까지 올리고, B·C안은 주차를 맞출 수 있는 층까지만
 function buildAlt(p, i) {
+  const auto = p.floorsAuto !== false;
+  let a = buildAltN(p, i, auto ? 30 : 0);
+  if (i > 0) { let n = a.floors.length; while (n > 1 && a.parking.cap < a.parking.need) { n--; a = buildAltN(p, i, n); } a.parkFit = a.parking.cap >= a.parking.need; }
+  return a;
+}
+function buildAltN(p, i, nMax) {
   const e = envelope(p), base = zoneLimit(p.zone, p.area), z = [pnum(p, 'bcr') || base[0], pnum(p, 'far') || base[1]];
   const area = +p.area || 0, maxBA = area * z[0] / 100, maxFA = area * z[1] / 100;
   const foot = trimTo(footprint(p, e, maxBA, i), maxBA);
   const floors = [];
   let used = 0, h = 0;
   const pil = i === 2;
-  const caps = [Math.round(+p.maxFloors || 1), g.DLS.rules.floorCap(p.zone), pnum(p, 'floors')].filter(v => v > 0);
+  const caps = [nMax || Math.round(+p.maxFloors || 1), g.DLS.rules.floorCap(p.zone), pnum(p, 'floors')].filter(v => v > 0);
   const n = Math.max(1, Math.min(30, ...caps));
   for (let f = 1; f <= n; f++) {
     const fh = +p.floorH + (f === 1 ? 0.3 : 0);

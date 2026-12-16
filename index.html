@@ -127,6 +127,21 @@ button.alt{text-align:left;width:100%;display:block}
 .pjw{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}.pjw .pj{flex:1;border:0}
 .del{background:none;border:0;color:var(--sub);font-size:12.5px;cursor:pointer;min-height:44px;padding:0 6px;white-space:nowrap}
 .gantt small{color:var(--sub);font-size:11px}
+
+/* 건축주 보고서 (종이) */
+.paper{--text:#111827;--sub:#4b5563;--line:#d1d5db;--card:#fff;--card2:#f3f4f6;--acc:#1f5f63;background:#fff;color:#111827;border-radius:4px;padding:26px 30px 18px;box-shadow:0 1px 8px rgba(0,0,0,.35);aspect-ratio:297/210;display:flex;flex-direction:column;font-size:12.5px;line-height:1.55;overflow:hidden}
+.paper .pp{display:flex;align-items:baseline;gap:10px;border-bottom:1.5px solid #111827;padding-bottom:6px;margin-bottom:12px}.paper .pp b{font:700 18px "Archivo Black",sans-serif;color:#111827}.paper .pp h3{margin:0;font-size:17px;color:#111827}.paper .pp span{margin-left:auto;color:#6b7280;font-size:11px}
+.paper .pq{margin-top:auto;display:flex;justify-content:space-between;border-top:1px solid #d1d5db;padding-top:5px;color:#6b7280;font-size:10px}
+.paper .pgrid{display:grid;grid-template-columns:1fr 1.15fr;gap:18px;flex:1;min-height:0}.paper .p3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.paper .pt{width:100%;border-collapse:collapse;font-size:12px}.paper .pt th,.paper .pt td{border-bottom:1px solid #e5e7eb;padding:4px 6px;text-align:left;vertical-align:top}.paper .pt th{background:#f3f4f6;color:#374151;font-weight:600;white-space:nowrap}.paper .pt tr.sum td,.paper .pt tr.sel td{font-weight:700;background:#f9fafb}.paper .pt td.n{text-align:right}.paper .mt{margin-top:10px}
+.paper .pt td.j{white-space:nowrap;font-weight:600}.paper .pt td.j.no{color:#b42318}.paper .pt td.j.chk{color:#92400e}
+.paper .ph4{margin:12px 0 4px;font-size:13.5px;border-left:3px solid #111827;padding-left:6px}.paper .pfind{margin:0;padding-left:18px}.paper .pfind li{margin:3px 0}
+.paper .pfig{border:1px solid #e5e7eb;background:#fff;display:flex;flex-direction:column}.paper .pfig svg{width:100%;flex:1;min-height:0;max-height:118mm}.paper .pfig.sm svg{max-height:72mm}.paper .pcap{margin:4px 0 0;color:#6b7280;font-size:10.5px}.paper .pal{display:block;margin-bottom:4px;font-size:12.5px}
+.paper .pfig.inv svg{filter:invert(1) hue-rotate(180deg) saturate(.6)}.paper .pfig.inv{background:#fff}
+.paper .pkb{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;font-size:11.5px}.paper .pkb span{white-space:nowrap}
+.paper .gantt{margin-top:10px}.paper .gantt i{background:#9ca3af!important}.paper .gantt i.p{background:#4b5563!important}
+.cover2{justify-content:center;text-align:left;padding-left:60px}.cover2 small{color:#6b7280;letter-spacing:.06em}.cover2 h2{font-size:34px;margin:10px 0 6px;color:#111827}.cover2 p{margin:2px 0;color:#374151;font-size:14px}.cover2 .cv{margin-top:18px;color:#6b7280}
+.kbt tr.kbn td{color:var(--sub)}.kbt td{vertical-align:top}
 .report{display:grid;gap:14px}.report h3{font-size:17px;margin-bottom:12px}
 .cover{text-align:center;padding:48px 18px}.cover h2{font-size:30px;margin:12px 0}.cover p,.cover small{color:var(--sub)}
 h4{font-size:15px}
@@ -148,13 +163,14 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 .fig.wide{min-height:320px}.fig.tall{min-height:520px}
 @media(max-width:700px){.cal .d{min-height:62px;font-size:9px;padding:2px}.cal .ev{padding:0 2px}.toc{columns:1}.fig.tall{min-height:420px}}
 @media print{
- @page{size:A3 landscape;margin:12mm}
+ @page{size:A4 landscape;margin:8mm}
  :root{color-scheme:light;--bg:#fff;--card:#fff;--card2:#eef3f6;--line:#c9d1de;--text:#111827;--sub:#4b5563;--acc:#1f7f84;--on:#fff;--warn:#b0235a;--ok:#14666b;--chk:#8a5a00}
  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  .side,.top,.btab,.toast,.noprint,.steps{display:none!important}
  .app{display:block}main{padding:0;max-width:none}body{font-size:11.5px}
  .card{border:0;border-radius:0;padding:0}
  .report{display:block}.report section{break-before:page}.report section:first-child{break-before:auto}.cover{padding-top:70mm}
+ .paper{box-shadow:none;border-radius:0;padding:0;aspect-ratio:auto;height:192mm;width:auto}.paper .pfig svg{max-height:120mm}.paper .pfig.sm svg{max-height:70mm}
  .fig{background:#16243f;min-height:240px}
  .chip.ok{background:#dff1f2}.chip.chk{background:#fdf0cf}.chip.no{background:#fbdde8}
  .g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
@@ -178,6 +194,8 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 <script src="js/parcels.js"></script>
 <script src="js/sitegeo.js"></script>
 <script src="js/landinfo.js"></script>
+<script src="js/bldreg.js"></script>
+<script src="js/kbclaw.js"></script>
 <script src="js/site3d.js"></script>
 <script src="js/outsource.js"></script>
 <script src="js/folder.js"></script>

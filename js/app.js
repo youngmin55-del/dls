@@ -146,6 +146,8 @@ async function lookup(p) {
     if (dist.status === 'hit') p.district = dist.names.join(', ') || '지구단위계획구역';
     // 토지이음과 같은 원자료(토지이용계획·토지대장·토지특성·건축물)
     if (D.landinfo && p.pnu) { toast('토지이용계획 · 토지대장 받는 중…'); await D.landinfo.fetch(p, key, domain, jsonp); }
+    // 증축·대수선·용도변경 등이면 기존 건축물대장도 함께
+    if (D.bldreg && D.bldreg.existing(p) && p.pnu) { try { toast('건축물대장 받는 중…'); await D.bldreg.fetch(p, db.settings); } catch (e) { toast('건축물대장 조회 실패: ' + e.message); } }
     p.updated = new Date().toISOString(); save(); route();
     toast(!parcel ? '지적 경계를 찾지 못했습니다' : p.areaSrc === '토지대장' ? '조회 완료 — 토지이용계획·토지대장 반영' : '조회 완료 — 면적은 지적도 기준 근사값이니 토지대장과 대조해 주세요');
   } catch (e) { toast('브이월드 조회 실패: ' + e.message); }
@@ -159,30 +161,53 @@ const chip = (k, t) => `<span class="chip ${k}">${t || D.JUDGE[k]}</span>`;
 const tbl = (head, rows, numCols) => `<table class="stack"><thead><tr>${head.map((t, i) => `<th class="${(numCols || []).includes(i) ? 'n' : ''}">${t}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td data-l="${head[i]}" class="${(numCols || []).includes(i) ? 'n' : ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
 /* ---------- 그림 ---------- */
-function planSvg(p, a, label) {
+// 사각형들의 합집합 외곽선 (격자 경계) → 선분 목록
+function outlineSegs(rects) {
+  if (!rects.length) return [];
+  const xs = [...new Set(rects.flatMap(r => [r[0], r[2]]).map(v => Math.round(v * 100) / 100))].sort((a, b) => a - b);
+  const ys = [...new Set(rects.flatMap(r => [r[1], r[3]]).map(v => Math.round(v * 100) / 100))].sort((a, b) => a - b);
+  const nx = xs.length - 1, ny = ys.length - 1, on = new Uint8Array(Math.max(0, nx * ny));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2; if (rects.some(r => cx > r[0] && cx < r[2] && cy > r[1] && cy < r[3])) on[i * ny + j] = 1; }
+  const C = (i, j) => (i >= 0 && j >= 0 && i < nx && j < ny ? on[i * ny + j] : 0), segs = [];
+  for (let i = 0; i <= nx; i++) { let st = null; for (let j = 0; j <= ny; j++) { const e = j < ny && C(i - 1, j) !== C(i, j); if (e && st == null) st = j; if (!e && st != null) { segs.push([xs[i], ys[st], xs[i], ys[j]]); st = null; } } }
+  for (let j = 0; j <= ny; j++) { let st = null; for (let i = 0; i <= nx; i++) { const e = i < nx && C(i, j - 1) !== C(i, j); if (e && st == null) st = i; if (!e && st != null) { segs.push([xs[st], ys[j], xs[i], ys[j]]); st = null; } } }
+  return segs;
+}
+// 배치도: 대지경계 안 건물 외곽선 중심. theme 'print' 는 흰 바탕 인쇄용
+function planSvg(p, a, label, theme) {
+  const pr = theme === 'print';
+  const C = pr ? { road: '#e9ebee', roadLine: '#b8bec7', nb: '#c9ced6', site: '#1d2433', setb: '#8a93a3', fill: '#f2f4f7', bld: '#111827', top: '#4b5563', park: '#8a93a3', txt: '#374151', txt2: '#6b7280', bg: '#ffffff' }
+                : { road: '#1b2a47', roadLine: '#2c3d61', nb: '#2a3b5e', site: '#cfd6e6', setb: '#6f7d99', fill: 'rgba(133,206,209,.16)', bld: '#e9f6f6', top: '#9fb3c8', park: '#6f7d99', txt: '#cfd5ea', txt2: '#8f9ab3', bg: 'none' };
   const s = a.env.s, rp = D.roadPolys ? D.roadPolys(p) : null, rd = rp ? [] : D.roads(p, s);
   const site = D.sitePolygon(p, s), nb = p.fit && D.sitegeo ? D.sitegeo.shift(p, p.nbrPolys) : [];
-  // 보이는 범위: 대지 다각형 + 도로폭 여유 (실제 도로가 있으면 대지 주변 12m)
   const sx = site.map(q => q[0]).concat([0, s.w]), sy = site.map(q => q[1]).concat([0, s.d]);
   const pad = rp ? 6 : 0;
   const x0 = Math.min(...sx) - (rp ? pad : (+p.roadW || 0)) - 2, x1 = Math.max(...sx) + (rp ? pad : (+p.roadE || 0)) + 2, y0 = Math.min(...sy) - (rp ? pad : (+p.roadS || 0)) - 2, y1 = Math.max(...sy) + (rp ? pad : (+p.roadN || 0)) + 2;
-  const fs = (x1 - x0) / 28;
-  const R = (r, st) => `<rect x="${r[0]}" y="${y0 + y1 - r[3]}" width="${r[2] - r[0]}" height="${r[3] - r[1]}" ${st}/>`;
-  const P = pts => pts.map(q => q[0] + ',' + (y0 + y1 - q[1])).join(' ');
+  const W = x1 - x0, fs = Math.max(W, y1 - y0) / 34;
+  const Y = y => y0 + y1 - y, R = (r, st) => `<rect x="${r[0]}" y="${Y(r[3])}" width="${r[2] - r[0]}" height="${r[3] - r[1]}" ${st}/>`;
+  const P = pts => pts.map(q => q[0] + ',' + Y(q[1])).join(' ');
   const line = 'vector-effect="non-scaling-stroke"';
-  return `<svg viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치">
-  ${rd.map(r => R(r.rect, 'fill="#22314f"') + `<text x="${(r.rect[0] + r.rect[2]) / 2}" y="${y0 + y1 - (r.rect[1] + r.rect[3]) / 2}" font-size="${fs}" fill="#a9abc6" text-anchor="middle" dominant-baseline="middle" ${r.rect[3] - r.rect[1] > r.rect[2] - r.rect[0] ? `transform="rotate(90 ${(r.rect[0] + r.rect[2]) / 2} ${y0 + y1 - (r.rect[1] + r.rect[3]) / 2})"` : ''}>${r.label}</text>`).join('')}
-  <clipPath id="vb${a.i || 0}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0})">
-  ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="#2f4370" stroke-width="1" ${line}/>`).join('')}
-  ${rp && rp.length ? `<path d="${rp.map(n => 'M' + P(n).split(' ').join(' L') + ' Z').join(' ')}" fill="#22314f" fill-rule="evenodd" stroke="#33466e" stroke-width="1" ${line}/>` : ''}</g>
-  ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => `<text x="${v[0] - p.fit.x}" y="${y0 + y1 - (v[1] - p.fit.y)}" font-size="${fs}" fill="#cfd5ea" text-anchor="middle" dominant-baseline="middle" paint-order="stroke" stroke="#16243f" stroke-width="${fs / 4}">${{ S: '남', N: '북', E: '동', W: '서' }[k]}측 도로 ${p['road' + k]}m</text>`).join('') : ''}
-  <polygon points="${P(site)}" fill="rgba(255,255,255,.05)" stroke="#eef1f8" stroke-width="1.8" ${line}/>
-  ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="#eef1f8" stroke-opacity=".55" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('') : ''}
-  ${p.fit ? `<rect x="0" y="${y0 + y1 - s.d}" width="${s.w}" height="${s.d}" fill="none" stroke="#a9abc6" stroke-dasharray="2 3" stroke-opacity=".6" ${line}/>` : ''}
-  ${a.foot.map(r => R(r, r.length > 4 ? `fill="rgba(133,206,209,.4)" stroke="rgba(133,206,209,.4)" stroke-width=".6" ${line}` : `fill="rgba(133,206,209,.28)" stroke="#85ced1" stroke-width="2" ${line}`)).join('')}
-  ${a.floors.length > 1 ? a.floors[a.floors.length - 1].rects.map(r => R(r, r.length > 4 ? `fill="rgba(242,196,107,.35)" stroke="rgba(242,196,107,.35)" stroke-width=".6" ${line}` : `fill="none" stroke="#f2c46b" stroke-dasharray="5 4" ${line}`)).join('') : ''}
-  ${a.parking.stalls.map(r => R(r, `fill="rgba(240,107,152,.35)" stroke="#f06b98" ${line}`)).join('')}
-  <text x="${x1 - fs}" y="${y0 + fs * 1.4}" font-size="${fs * 1.2}" fill="#85ced1" text-anchor="end">N ↑</text></svg>`;
+  const segs = (rs, st) => outlineSegs(rs).map(g => `<line x1="${g[0]}" y1="${Y(g[1])}" x2="${g[2]}" y2="${Y(g[3])}" ${st} ${line}/>`).join('');
+  const top = a.floors.length > 1 ? a.floors[a.floors.length - 1].rects : [];
+  const fp = a.foot, cx = fp.length ? (Math.min(...fp.map(r => r[0])) + Math.max(...fp.map(r => r[2]))) / 2 : s.w / 2, cy = fp.length ? (Math.min(...fp.map(r => r[1])) + Math.max(...fp.map(r => r[3]))) / 2 : s.d / 2;
+  const tx = (x, y, t, o = '') => `<text x="${x}" y="${Y(y)}" font-size="${fs}" fill="${C.txt}" text-anchor="middle" dominant-baseline="middle" ${o}>${t}</text>`;
+  const bar = Math.max(1, Math.round(W / 5 / 5) * 5) || 5;
+  return `<svg viewBox="${x0} ${y0} ${W} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치" style="background:${C.bg}">
+  <clipPath id="vb${a.i || 0}${pr ? 'p' : ''}"><rect x="${x0}" y="${y0}" width="${W}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0}${pr ? 'p' : ''})">
+  ${rd.map(r => R(r.rect, `fill="${C.road}"`)).join('')}
+  ${rp && rp.length ? `<path d="${rp.map(n => 'M' + P(n).split(' ').join(' L') + ' Z').join(' ')}" fill="${C.road}" fill-rule="evenodd" stroke="${C.roadLine}" stroke-width=".8" ${line}/>` : ''}
+  ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.nb}" stroke-width=".8" ${line}/>`).join('')}</g>
+  ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => tx(v[0] - p.fit.x, v[1] - p.fit.y, `${+p['road' + k]}m 도로`, `fill="${C.txt2}"`)).join('') : rd.map(r => tx((r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2, h(r.label), `fill="${C.txt2}"`)).join('')}
+  <polygon points="${P(site)}" fill="none" stroke="${C.site}" stroke-width="1.6" stroke-dasharray="10 3 2 3" ${line}/>
+  ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
+  ${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
+  ${fp.map(r => R(r, `fill="${C.fill}" stroke="${C.fill}" stroke-width=".5" ${line}`)).join('')}
+  ${segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
+  ${segs(fp, `stroke="${C.bld}" stroke-width="2.6" stroke-linecap="square"`)}
+  ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}
+  ${a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
+  <g transform="translate(${x1 - fs * 1.6} ${y0 + fs * 1.4})"><path d="M0 ${-fs} L${fs * 0.45} ${fs * 0.5} L0 ${fs * 0.2} L${-fs * 0.45} ${fs * 0.5} Z" fill="${C.txt}"/><text y="${fs * 1.6}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle">N</text></g>
+  <g transform="translate(${x0 + fs} ${y1 - fs * 1.2})"><line x1="0" y1="0" x2="${bar}" y2="0" stroke="${C.txt}" stroke-width="1.5" ${line}/><line x1="0" y1="${-fs * .3}" x2="0" y2="${fs * .3}" stroke="${C.txt}" ${line}/><line x1="${bar}" y1="${-fs * .3}" x2="${bar}" y2="${fs * .3}" stroke="${C.txt}" ${line}/><text x="${bar + fs * .4}" y="0" font-size="${fs * .75}" fill="${C.txt}" dominant-baseline="middle">${bar}m</text></g></svg>`;
 }
 function sunSvg(p, a) {
   // 정북 단면: 왼쪽 남 → 오른쪽 북. 대지는 실제 축척, 넓은 도로는 줄여 그리고 실제 폭을 적는다
@@ -228,7 +253,7 @@ function sunSvg(p, a) {
   <line x1="${D0}" y1="${Y(H)}" x2="${D0}" y2="${gy}" stroke="#a9abc6" stroke-dasharray="3 4" ${line}/>
   ${N ? T(D0 - fs * .3, gy + fs * 1.9, '대지경계', 'fill="#a9abc6" text-anchor="end"') : ''}
   ${N ? `<line x1="${X(bound)}" y1="${Y(H)}" x2="${X(bound)}" y2="${gy}" stroke="#e9568a" stroke-dasharray="5 4" ${line}/>${T(0, 0, '도로 반대편 경계', `fill="#e9568a" text-anchor="end" transform="translate(${X(bound) + fs * 1.1} ${Y(H) + fs * .3}) rotate(-90)"`)}` : `${T(0, 0, '정북 인접대지', `fill="#e9568a" text-anchor="end" transform="translate(${D0 + fs * 1.1} ${Y(H) + fs * .3}) rotate(-90)"`)}`}
-  ${apply ? `<polyline points="${prof.map(v => v.map(n => D.r1(n * 10) / 10).join(',')).join(' ')}" fill="none" stroke="#f2c46b" stroke-width="2" ${line}/><line x1="${x1 - fs * 6.2}" y1="${gy + fs * 3.05}" x2="${x1 - fs * 4.6}" y2="${gy + fs * 3.05}" stroke="#f2c46b" stroke-width="2" ${line}/>${T(x1 - fs * .3, gy + fs * 3.4, '일조사선', 'fill="#f2c46b" text-anchor="end"')}` : ''}
+  ${apply ? `<polyline points="${prof.map(v => v.map(n => D.r1(n * 10) / 10).join(',')).join(' ')}" fill="none" stroke="#f2c46b" stroke-width="2" ${line}/><line x1="${x1 - fs * 8.4}" y1="${gy + fs * 1.55}" x2="${x1 - fs * 6.9}" y2="${gy + fs * 1.55}" stroke="#f2c46b" stroke-width="2" ${line}/>${T(x1 - fs * 2.4, gy + fs * 1.9, '일조사선', 'fill="#f2c46b" text-anchor="end"')}` : ''}
   ${floors}
   ${bh ? `<line x1="${lo - fs * .5}" y1="${Y(bh)}" x2="${lo - fs * .5}" y2="${gy}" stroke="#85ced1" ${line}/>${T(lo - fs * .8, Y(bh / 2), `${D.r1(bh)}m`, 'fill="#85ced1" text-anchor="end" dominant-baseline="central"')}` : ''}
   ${T(x0 + fs * .4, gy + fs * 1.9, '남', 'fill="#a9abc6"')}${T(x1 - fs * .3, gy + fs * 1.9, '북', 'fill="#a9abc6" text-anchor="end"')}
@@ -369,7 +394,7 @@ const S = {
   site: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>대지 · 도로</h3><div class="row"><button class="btn g" data-act="lookup">브이월드 조회</button><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음 열기</a></div></div><div class="fig">${planSvg(p, c.alt, '대지')}</div>
    <p class="sample" style="margin:10px 0 0">${p.polygon ? (p.fit ? `지적 경계를 실측 그대로 표시합니다. 점선은 경계 안에 들어가는 가장 큰 사각형(${p.fit.w}×${p.fit.d}m)이고 건물은 그 안에 배치합니다. 건폐율·용적률은 대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로는 주변 지적도(지목 도로)에서 폭을 재서 넣었습니다.' : ''}` : '브이월드 지적 경계를 면적에 맞춰 표시합니다. 규모 계산은 외접 사각형 기준입니다.') : '가로·세로로 만든 사각형 대지입니다.'}</p></div>
    <div class="card"><div class="ttl"><h3>대지 조건</h3><span class="chip">입력하면 바로 반영</span></div>
-   ${inp(p, 'name', '프로젝트명')}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
+   ${inp(p, 'name', '프로젝트명')}${D.bldreg ? D.bldreg.kindFields(p) : ''}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
    <div class="two">${inp(p, 'area', '대지면적(㎡)', 'number')}${inp(p, 'jimok', '지목')}</div>
    ${sel(p, 'zone', '용도지역', Object.keys(D.ZONES))}${inp(p, 'district', '지구·구역 (지구단위계획 등)')}
    <div class="two">${inp(p, 'width', '대지 가로(동서, m)', 'number')}${inp(p, 'depth', '대지 세로(남북, m)', 'number')}</div>
@@ -378,7 +403,7 @@ const S = {
   law: (p, c) => `${coverage(p, c)}${planCard(p)}
    <div class="card" style="margin-top:14px"><div class="ttl"><h3>법규검토표 (${c.alt.name})</h3><div class="row">${counts(c)}</div></div><p class="sample" style="margin:0 0 8px">건폐율·용적률: ${D.ZONE_SRC}. 해석이 필요한 항목은 확인 필요로 남깁니다. 최종 판단은 건축사 검토.</p>${lawTable(c)}</div>
    <div class="card" style="margin-top:14px" id="zonebox"><h3 style="font-size:17px">${h(p.zone)} 허용 건축물 원문 불러오는 중…</h3></div>`,
-  scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}${inp(p, 'maxFloors', '최대 층수', 'number')}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
+  scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}<label class="f">층수<select class="fi" data-p="floorsAuto"><option value="true" ${p.floorsAuto !== false ? 'selected' : ''}>자동 (용적률 최대)</option><option value="false" ${p.floorsAuto === false ? 'selected' : ''}>직접 지정</option></select></label>${p.floorsAuto === false ? inp(p, 'maxFloors', '최대 층수', 'number') : ''}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
    ${scaleKpis(p, c)}<div class="card"><div class="ttl"><h3>층별 면적 · ${c.alt.name}</h3><span class="chip">연면적 ${num(c.alt.gfa, 1)}㎡ · 지상 ${c.alt.floors.length}층</span></div>${c.alt.floors.length ? floorTable(c) : '<p>이 조건으로는 층이 나오지 않습니다. 대지 크기와 이격거리를 확인해 주세요.</p>'}</div>`,
   sun: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>정북방향 일조사선 단면</h3>${D.sunApplies(p.zone) ? chip('ok', '사선 반영') : chip('', '적용 제외')}</div><div class="fig" style="min-height:320px">${sunSvg(p, c.alt)}</div></div>
    <div class="card"><h3 style="font-size:17px;margin-bottom:10px">스케치업으로 보내기</h3><p style="color:var(--sub);margin:0 0 14px">대지·사선 범위·선택안 볼륨을 스케치업 파일로 받습니다. 스케치업에 DLS 확장이 설치돼 있으면 내려받는 즉시 .skp로 바뀝니다.</p>
@@ -401,23 +426,44 @@ const S = {
   report: (p, c) => `<div class="card noprint" style="margin-bottom:14px"><div class="ttl" style="margin:0"><h3>건축주 미팅용 보고서</h3><div class="row"><button class="btn" data-act="print">PDF (인쇄)</button><button class="btn g" data-x="hwpx">한글(.hwpx)</button><button class="btn g" data-x="xlsx">엑셀</button></div></div></div>
    <div class="report">${reportPages(p, c)}</div>`
 };
+// 건축주 보고서: 흰 종이(A4 가로), 결론 먼저, 표·도면 위주
+function reportFindings(p, c) {
+  const a = c.alt, A = c.alts, F = [];
+  const best = A.reduce((m, x) => (x.gfa > m.gfa ? x : m), A[0]);
+  const fit = A.filter(x => x.parking.cap >= x.parking.need).reduce((m, x) => (!m || x.gfa > m.gfa ? x : m), null);
+  F.push(`<b>최대 규모</b> — ${h(best.name)}: 지상 ${best.floors.length}층 · 연면적 ${num(best.gfa, 1)}㎡(${num(best.gfa / D.PY, 1)}평) · 건폐율 ${best.bcr}%/${best.maxBcr}% · 용적률 ${best.far}%/${best.maxFar}%`);
+  if (best.far < best.maxFar - 5) F.push(`<b>용적률이 남는 이유</b> — ${D.sunOn(p) ? '정북 일조사선과 ' : ''}대지 형상·이격거리로 상층 면적이 줄어 법정 용적률(${best.maxFar}%)을 다 쓰지 못합니다`);
+  F.push(`<b>주차</b> — 최대안은 법정 ${best.parking.need}대 / 배치 가능 ${best.parking.cap}대${best.parking.cap < best.parking.need ? ' → 기계식·지하주차 또는 규모 축소 필요' : ''}${fit && fit !== best ? `. 주차를 대지 안에서 맞추면 ${h(fit.name)} 연면적 ${num(fit.gfa, 1)}㎡` : ''}`);
+  if (D.kbclaw) {
+    const hit = D.kbclaw.review(p, a).slice(0, 1)[0].rows.filter(r => r.st === 'y' && !['2-1', '2-2', '7-5', '7-6', '7-7'].includes(r.no));
+    if (hit.length) F.push(`<b>입지 규제</b> — ${hit.map(r => `${h(r.name)}(${h(r.why.replace(/^토지이용계획·레이어: /, ''))})`).join(', ')}`);
+  }
+  if (p.district) F.push(`<b>지구단위계획</b> — ${h(p.district)}: 허용 용도·건폐율·용적률·높이·건축한계선은 결정도서·시행지침이 우선합니다`);
+  if (D.bldreg && D.bldreg.existing(p)) F.push(`<b>기존 건축물</b> — ${h((p.kinds || []).join('·'))} 검토: ${p.bld && p.bld.title.length ? `${h(p.bld.title[0].use)} 지하${p.bld.title[0].down}/지상${p.bld.title[0].up}층 연면적 ${num(p.bld.title[0].tot, 1)}㎡ (사용승인 ${h(p.bld.title[0].apr)})` : '건축물대장 조회 필요'}`);
+  F.push(`<b>사업비·기간</b> — 개략 총사업비 ${num(c.cost.total)}만원(토지비 제외), 설계~준공 약 ${c.sch.total}개월`);
+  return F;
+}
 function reportPages(p, c) {
+  const a = c.alt, today = new Date().toLocaleDateString('ko-KR');
+  const sheet = (n, t, body) => `<section class="paper"><header class="pp"><b>${String(n).padStart(2, '0')}</b><h3>${t}</h3><span>${h(p.name)}</span></header>${body}<footer class="pq"><span>${h(p.addr)}</span><span>${h(db.settings.office)} · 건축사 ${h(db.settings.architect)} · ${today}</span></footer></section>`;
+  const law = c.law.filter(r => r[4] !== 'ok');
+  const kb = D.kbclaw ? D.kbclaw.review(p, a).flatMap(s => s.rows.filter(r => r.st === 'y').map(r => [s.sec, r])) : [];
   const pages = [
-    ['대지분석 및 현황', `<div class="grid g2">${siteInfo(p)}<div class="fig">${planSvg(p, c.alt)}</div></div>`],
-    ['규모 검토', `${scaleKpis(p, c)}${floorTable(c)}`],
-    ['매스 계획 과정', `<div class="fig wide">${D.diagram.process(p, c.alt)}</div><p class="sample" style="margin:12px 0 0">대지 → 건폐율·이격거리 → 일조사선 → 용적률을 차례로 적용한 결과입니다.</p>`],
-    ['조닝 및 동선', `<div class="fig tall">${D.diagram.zoning(p, c.alt)}</div>`],
-    ['배치 대안', `<div class="grid g3">${c.alts.map(a => `<div><b>${a.name}</b><div class="fig" style="min-height:200px">${planSvg(p, a)}</div></div>`).join('')}</div>${altCompare(c)}`],
-    ['Mass · 일조 단면', `<div class="grid g2"><div class="fig">${massSvg(c.alts)}</div><div class="fig">${sunSvg(p, c.alt)}</div></div>`],
-    ['법규 검토', lawTable(c)],
-    ['개략 공사비 · 전체 사업비', `${costTable(c)}<p class="sample" style="margin:8px 0 0">개략 추정치이며 토지비·금융비용·부가세는 포함하지 않았습니다.</p>`],
-    [`전체 일정 (약 ${c.sch.total}개월)`, gantt(c)]
+    ['검토 요약', `<div class="pgrid"><div><table class="pt"><tr><th>소재지</th><td>${h(p.addr)}</td></tr><tr><th>대지면적</th><td>${num(p.area, 1)}㎡ (${num(p.area / D.PY, 1)}평) · ${h(p.jimok)}</td></tr><tr><th>용도지역</th><td>${h(p.zone)}${p.district ? ' · ' + h(p.district) : ''}</td></tr><tr><th>접도</th><td>${[['남', p.roadS], ['북', p.roadN], ['동', p.roadE], ['서', p.roadW]].filter(r => +r[1]).map(r => `${r[0]}측 ${r[1]}m`).join(', ') || '없음'}</td></tr><tr><th>건축구분</th><td>${h((p.kinds || ['신축']).join('·'))}</td></tr></table>
+      <h4 class="ph4">검토 결론</h4><ol class="pfind">${reportFindings(p, c).map(x => `<li>${x}</li>`).join('')}</ol></div>
+      <div class="pfig">${planSvg(p, a, '대지', 'print')}<p class="pcap">${h(a.name)} 배치 — 굵은 선: 건물 외곽, 점선: 최상층, 일점쇄선: 대지경계</p></div></div>`],
+    ['배치 대안 비교', `<div class="p3">${c.alts.map(x => `<div><b class="pal">${h(x.name)}</b><div class="pfig sm">${planSvg(p, x, x.name, 'print')}</div><p class="pcap">${h(x.desc)}</p></div>`).join('')}</div>
+      <table class="pt mt">${['대안', '층수', '건축면적', '연면적', '건폐율', '용적률', '주차(가능/법정)', '개략공사비'].map(x => `<th>${x}</th>`).join('')}${c.alts.map(x => `<tr${x.i === a.i ? ' class="sel"' : ''}><td><b>${h(x.name)}</b></td><td>${x.floors.length}층</td><td>${num(x.ba, 1)}㎡</td><td>${num(x.gfa, 1)}㎡</td><td>${x.bcr}%</td><td>${x.far}%</td><td>${x.parking.cap} / ${x.parking.need}대</td><td>${num(D.costs(p, x, db.settings).items[0][2])}만원</td></tr>`).join('')}</table>`],
+    [`규모 · 일조 (${h(a.name)})`, `<div class="pgrid"><div><table class="pt">${['층', '용도', '바닥면적', '높이'].map(x => `<th>${x}</th>`).join('')}${[...a.floors].reverse().map(f => `<tr><td>${f.f}F</td><td>${h(f.use)}</td><td>${num(f.area, 1)}㎡</td><td>${num(f.z1, 1)}m</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td>${num(a.gfa, 1)}㎡</td><td></td></tr></table>
+      <table class="pt mt"><tr><th>건축면적</th><td>${num(a.ba, 1)}㎡</td><th>건폐율</th><td>${a.bcr}% (법정 ${a.maxBcr}%)</td></tr><tr><th>연면적</th><td>${num(a.gfa, 1)}㎡</td><th>용적률</th><td>${a.far}% (법정 ${a.maxFar}%)</td></tr><tr><th>최고높이</th><td>${a.height}m</td><th>주차</th><td>법정 ${a.parking.need}대</td></tr></table></div>
+      <div class="pfig inv">${sunSvg(p, a)}<p class="pcap">정북방향 일조사선 단면 (왼쪽 남 · 오른쪽 북)</p></div></div>`],
+    ['법규 검토', `<table class="pt">${['구분', '항목', '검토 내용', '판정'].map(x => `<th>${x}</th>`).join('')}${law.map(r => `<tr><td>${h(r[0])}</td><td><b>${h(r[2])}</b></td><td>${h(r[3])}</td><td class="j ${r[4]}">${D.JUDGE[r[4]]}</td></tr>`).join('')}</table>
+      ${kb.length ? `<h4 class="ph4">한국건축규정 — 이 대지에 해당하는 법령 (${kb.length})</h4><p class="pkb">${kb.map(([sec, r]) => `<span><b>${h(r.law)}${r.art !== '-' ? ' 제' + h(r.art.replace(/^(\d+)$/, '$1조')) : ''}</b> ${h(r.name)}</span>`).join('')}</p>` : ''}`],
+    [`사업비 · 일정 (약 ${c.sch.total}개월)`, `<div class="pgrid"><div><table class="pt">${['항목', '산정 기준', '금액(만원)'].map(x => `<th>${x}</th>`).join('')}${c.cost.items.map(r => `<tr><td><b>${h(r[0])}</b></td><td>${h(r[1])}</td><td class="n">${num(r[2])}</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td class="n">${num(c.cost.total)}</td></tr></table><p class="pcap">개략 추정치 · 토지비·금융비용·부가세 제외</p></div>
+      <div><table class="pt">${['단계', '기간', '개월'].map(x => `<th>${x}</th>`).join('')}${c.sch.rows.map(r => `<tr><td><b>${h(r.label)}</b></td><td>${h(r.from)} ~ ${h(r.to)}</td><td class="n">${r.len}</td></tr>`).join('')}</table>${gantt(c)}</div></div>`]
   ];
-  const head = (n, t) => `<header class="ph"><span>ARCHITECTURAL PLAN</span><b>${String(n).padStart(2, '0')}</b><h3>${t}</h3></header>`;
-  const foot = `<footer class="pf"><span>${h(p.name)}</span><span>${h(db.settings.office)}</span></footer>`;
-  return `<section class="card cover"><small>${h(db.settings.office)}</small><h2>${h(p.name)}</h2><p>${h(p.addr)}</p><p>기획설계 검토 보고서 · ${new Date().toLocaleDateString('ko-KR')}<br>건축사 ${h(db.settings.architect)}</p></section>
-  <section class="card"><header class="ph"><h3>CONTENTS</h3></header><ol class="toc">${pages.map(x => `<li>${x[0]}</li>`).join('')}</ol>${foot}</section>
-  ${pages.map(([t, body], i) => `<section class="card">${head(i + 1, t)}${body}${foot}</section>`).join('')}`;
+  return `<section class="paper cover2"><small>${h(db.settings.office)}</small><h2>${h(p.name)}</h2><p>${h(p.addr)}</p><p class="cv">기획설계 검토 보고서 · ${today} · 건축사 ${h(db.settings.architect)}</p></section>
+  ${pages.map(([t, body], i) => sheet(i + 1, t, body)).join('')}`;
 }
 
 /* ---------- 메뉴 화면 ---------- */
@@ -476,7 +522,7 @@ const PAGES = {
     const n = (k, l) => f(k, l, 'number');
     return `<div class="h"><div><h1>설정</h1><p>이 기기의 브라우저에만 저장됩니다</p></div></div>
     <div class="grid g2"><div class="card"><h3 style="font-size:17px">사무소 정보</h3>${f('office', '사무소명')}${f('architect', '대표 건축사')}${f('bizno', '사업자등록번호 (견적서용)')}${f('officeAddr', '사무소 주소')}${f('tel', '전화')}
-    <h3 style="font-size:17px;margin-top:20px">브이월드 연동</h3>${f('vworldKey', '인증키', 'password', '발급 후 입력')}${f('domain', '키 발급 때 등록한 도메인', 'text', location.origin)}<p class="sample" style="margin:8px 0 0"><a href="https://www.vworld.kr/dev/v4api.do" target="_blank" rel="noopener" style="color:var(--acc)">브이월드에서 인증키 발급받기</a></p>
+    <h3 style="font-size:17px;margin-top:20px">브이월드 연동</h3>${f('vworldKey', '인증키', 'password', '발급 후 입력')}${f('dataGoKrKey', '공공데이터포털 인증키 (건축물대장)', 'password', (window.DLS_KEYS || {}).dataGoKr ? 'local/keys.js 의 키 사용 중' : '일반 인증키(Decoding)')}${f('domain', '키 발급 때 등록한 도메인', 'text', location.origin)}<p class="sample" style="margin:8px 0 0"><a href="https://www.vworld.kr/dev/v4api.do" target="_blank" rel="noopener" style="color:var(--acc)">브이월드에서 인증키 발급받기</a></p>
     <h3 style="font-size:17px;margin-top:20px">자료 백업 · 기기 옮기기</h3><div class="row" style="margin-top:8px"><button class="btn g" data-act="backup">백업 파일 받기</button><label class="btn g">백업 불러오기<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
     <div class="card"><h3 style="font-size:17px">평당 공사비 (만원, 임시값)</h3><div class="two">${n('cost_neigh', '근린생활시설')}${n('cost_office', '업무시설')}${n('cost_house', '단독주택')}${n('cost_multi', '다가구주택')}${n('cost_stay', '숙박시설')}${n('cost_etc', '기타')}</div>
     <h3 style="font-size:17px;margin-top:20px">사업비 요율</h3><div class="two">${n('rate_design', '설계비(%)')}${n('rate_super', '감리비(%)')}${n('rate_permit', '인허가·부담금(%)')}${n('rate_reserve', '예비비(%)')}${n('cost_survey', '측량·지질조사(만원)')}</div>
@@ -639,7 +685,7 @@ document.addEventListener('click', e => {
       db.comps.push(...list); save(); route(); toast(`${list.length}건을 추가했습니다`);
     }
     else if (a === 'lookup') lookup(current());
-    else if (a === 'backup') download(`dls_backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ projects: db.projects, comps: db.comps, outs: db.outs, settings: Object.assign({}, db.settings, { vworldKey: '' }) }, null, 1), 'application/json');
+    else if (a === 'backup') download(`dls_backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ projects: db.projects, comps: db.comps, outs: db.outs, settings: Object.assign({}, db.settings, { vworldKey: '', dataGoKrKey: '' }) }, null, 1), 'application/json');
   }
 });
 document.addEventListener('submit', e => {
@@ -703,7 +749,7 @@ document.addEventListener('change', e => {
       const addC = (Array.isArray(d.comps) ? d.comps : []).filter(q => q && /^\w+$/.test(q.id) && !db.comps.some(o => o.id === q.id || o.name === q.name));
       const addO = (Array.isArray(d.outs) ? d.outs : []).filter(o => o && /^\w+$/.test(o.id) && !db.outs.some(x => x.id === o.id));
       db.outs.push(...addO);
-      db.comps.push(...addC); db.settings = Object.assign({}, db.settings, d.settings, { vworldKey: db.settings.vworldKey });
+      db.comps.push(...addC); db.settings = Object.assign({}, db.settings, d.settings, { vworldKey: db.settings.vworldKey, dataGoKrKey: db.settings.dataGoKrKey });
       save(); route(); toast(`프로젝트 ${add.length}건, 설계공모 ${addC.length}건을 불러왔습니다`);
     }).catch(() => toast('백업 파일을 읽지 못했습니다'));
     return;
@@ -720,6 +766,7 @@ document.addEventListener('change', e => {
     const k = el.dataset.p;
     p[k] = NUMERIC.includes(k) ? Math.max(0, +el.value || 0) : el.value;
     if (k === 'addr') { p.pnus = null; p.origin = null; p.lotPolys = null; p.eum = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; p.polygon = null; p.jiga = ''; p.layers = null; p.zoneSrc = ''; p.eumChecked = false; }
+    if (k === 'floorsAuto') { p.floorsAuto = el.value !== 'false'; save(); route(); return; }
     if (k === 'zone') p.zoneSrc = '';
     if (k === 'width' || k === 'depth') { p.polygon = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; }
   }
@@ -729,10 +776,13 @@ document.addEventListener('change', e => {
 PAGES.outs = () => (D.outs ? D.outs.page() : '');
 { const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
-{ const _site = S.site; S.site = (p, c) => _site(p, c) + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
+{ const _law = S.law; S.law = (p, c) => _law(p, c) + (D.kbclaw ? D.kbclaw.card(p, c.alt) : ''); }
+{ const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
 if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
 if (D.folder) D.folder.init({ route, toast, save, current });
 if (D.parcels) D.parcels.init({ route, save, current });
+if (D.kbclaw) D.kbclaw.init({ route, save, current });
+if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
 window.addEventListener('hashchange', route);
 route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
