@@ -194,7 +194,7 @@ function planSvg(p, a, label, theme) {
   const segs = (rs, st) => outlineSegs(rs).map(g => `<line x1="${g[0]}" y1="${Y(g[1])}" x2="${g[2]}" y2="${Y(g[3])}" ${st} ${line}/>`).join('');
   const top = a.floors.length > 1 ? a.floors[a.floors.length - 1].rects : [];
   const fp = a.foot, cx = fp.length ? (Math.min(...fp.map(r => r[0])) + Math.max(...fp.map(r => r[2]))) / 2 : s.w / 2, cy = fp.length ? (Math.min(...fp.map(r => r[1])) + Math.max(...fp.map(r => r[3]))) / 2 : s.d / 2;
-  const tx = (x, y, t, o = '') => `<text x="${x}" y="${Y(y)}" font-size="${fs}" fill="${C.txt}" text-anchor="middle" dominant-baseline="middle" ${o}>${t}</text>`;
+  const tx = (x, y, t, o = '') => `<text x="${x}" y="${Y(y)}"${/font-size=/.test(o) ? '' : ` font-size="${fs}"`}${/fill=/.test(o) ? '' : ` fill="${C.txt}"`} text-anchor="middle" dominant-baseline="middle" ${o}>${t}</text>`;   // 같은 속성이 두 번 들어가면 HTML은 앞의 것을 써서 크기 지정이 무시됨
   const bar = Math.max(1, Math.round(W / 5 / 5) * 5) || 5;
   return `<svg class="plan" viewBox="${x0} ${y0} ${W} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치" style="background:${paper ? C.bg : 'none'}">
   <clipPath id="vb${a.i || 0}${pr ? 'p' : ''}"><rect x="${x0}" y="${y0}" width="${W}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0}${pr ? 'p' : ''})">
@@ -213,7 +213,42 @@ function planSvg(p, a, label, theme) {
     const t = (p.bld && p.bld.title && p.bld.title[0]) || null;
     let out = ctx.map(b => `<polygon points="${P(b.pts)}" fill="${pr ? '#eceef1' : 'rgba(255,255,255,.05)'}" stroke="${C.nb}" stroke-width=".8" ${line}/>`).join('');
     if (keep && ex.length) {
-      out += ex.map(b => { const [ex0, ey0] = cen(b.pts); return `<polygon points="${P(b.pts)}" fill="${C.fill}" stroke="${C.bld}" stroke-width="2.6" stroke-linejoin="miter" ${line}/>` + tx(ex0, ey0 + fs * 0.7, `<tspan font-weight="700">${(() => { const up = t ? t.up : b.up, dn = t ? t.down : b.down; return up ? `기존 ${dn ? 'B' + dn + '/' : ''}${up}F` : '기존 건축물'; })()}</tspan>`, `fill="${C.bld}"`) + tx(ex0, ey0 - fs * 0.7, t ? `${h(t.use)} · ${num(t.arch, 1)}㎡` : h(b.name), `fill="${C.txt}" font-size="${fs * 0.8}"`); }).join('');
+      // 대지 안 현황 공지(대지 − 기존 건물)를 옅은 빗금으로, 건물과 경계 사이 거리를 표기
+      const hid = 'hz' + (a.i || 0) + (pr ? 'p' : '');
+      out += `<defs><pattern id="${hid}" width="${fs * 0.7}" height="${fs * 0.7}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${fs * 0.7}" stroke="${C.setb}" stroke-width="${fs * 0.06}"/></pattern></defs>`;
+      out += `<path d="M${P(site).split(' ').join(' L')} Z ${ex.map(b => 'M' + P(b.pts).split(' ').join(' L') + ' Z').join(' ')}" fill="url(#${hid})" fill-rule="evenodd" stroke="none"/>`;
+      // 건물 각 변 바깥쪽으로 대지경계까지 거리(0.3m 이상만)
+      const ray = (x, y, dx, dy) => { let best = Infinity; site.forEach((q, i) => { const r2 = site[(i + 1) % site.length], ex1 = r2[0] - q[0], ey1 = r2[1] - q[1], den = dx * ey1 - dy * ex1; if (Math.abs(den) < 1e-9) return; const tt = ((q[0] - x) * ey1 - (q[1] - y) * ex1) / den, u = ((q[0] - x) * dy - (q[1] - y) * dx) / den; if (tt > 0.01 && u >= -1e-6 && u <= 1 + 1e-6) best = Math.min(best, tt); }); return best; };
+      ex.forEach(b => {
+        const n = b.pts.length, ar = b.pts.reduce((t, q, i) => t + q[0] * b.pts[(i + 1) % n][1] - b.pts[(i + 1) % n][0] * q[1], 0) > 0 ? 1 : -1;
+        b.pts.forEach((q, i) => {
+          const r2 = b.pts[(i + 1) % n], L = Math.hypot(r2[0] - q[0], r2[1] - q[1]); if (L < 2.5) return;
+          const nx = ar * (r2[1] - q[1]) / L, ny = -ar * (r2[0] - q[0]) / L, mx = (q[0] + r2[0]) / 2, my = (q[1] + r2[1]) / 2, d = ray(mx, my, nx, ny);
+          if (!(d >= 0.5 && d < 15)) return;
+          const ex2 = mx + nx * d, ey2 = my + ny * d, lx = mx + nx * d / 2, ly = my + ny * d / 2, ang = Math.atan2(ny, nx) * 180 / Math.PI;
+          const rot = Math.abs(ang) > 90 ? ang + 180 : ang;
+          out += `<line x1="${mx}" y1="${Y(my)}" x2="${ex2}" y2="${Y(ey2)}" stroke="${C.txt2}" stroke-width=".8" ${line}/><circle cx="${mx}" cy="${Y(my)}" r="${fs * 0.12}" fill="${C.txt2}"/><circle cx="${ex2}" cy="${Y(ey2)}" r="${fs * 0.12}" fill="${C.txt2}"/>`;
+          const ox = lx - ny * fs * 1.1 * Math.sign(nx || 1) * 0 + (Math.abs(nx) > Math.abs(ny) ? 0 : fs * 1.4), oy = ly + (Math.abs(nx) > Math.abs(ny) ? fs * 0.75 : 0);
+          out += `<text x="${ox}" y="${Y(oy)}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle" dominant-baseline="middle" paint-order="stroke" stroke="${pr ? '#fff' : '#0f172a'}" stroke-width="${fs * 0.3}">${d.toFixed(1)}m</text>`;
+        });
+      });
+      // 글자는 건물 안 가장 넓은 자리에, 건물 폭에 맞춰 줄이고 줄을 나눠 겹치지 않게
+      const inside = (x, y, pts) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if ((pts[i][1] > y) !== (pts[j][1] > y) && x < (pts[j][0] - pts[i][0]) * (y - pts[i][1]) / (pts[j][1] - pts[i][1]) + pts[i][0]) c = !c; return c; };
+      const edist = (x, y, pts) => Math.min(...pts.map((q, i) => { const r2 = pts[(i + 1) % pts.length], dx = r2[0] - q[0], dy = r2[1] - q[1], L = dx * dx + dy * dy, tt = L ? Math.max(0, Math.min(1, ((x - q[0]) * dx + (y - q[1]) * dy) / L)) : 0; return Math.hypot(x - q[0] - tt * dx, y - q[1] - tt * dy); }));
+      out += ex.map(b => {
+        const xs = b.pts.map(q => q[0]), ys = b.pts.map(q => q[1]), bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
+        let bp = cen(b.pts), bd = -1;
+        for (let i = 1; i < 30; i++) for (let j = 1; j < 30; j++) { const x = bx0 + (bx1 - bx0) * i / 30, y = by0 + (by1 - by0) * j / 30; if (!inside(x, y, b.pts)) continue; const d = edist(x, y, b.pts); if (d > bd) { bd = d; bp = [x, y]; } }
+        // 그 점에서 좌우로 건물 안에 남는 폭
+        let wl = 0, wr = 0; while (wl < 60 && inside(bp[0] - wl - 0.2, bp[1], b.pts)) wl += 0.2; while (wr < 60 && inside(bp[0] + wr + 0.2, bp[1], b.pts)) wr += 0.2;
+        const room = 2 * Math.min(wl, wr) * 0.88;
+        const up = t ? t.up : b.up, dn = t ? t.down : b.down;
+        const lines = [[up ? `기존 ${dn ? 'B' + dn + '/' : ''}${up}F` : '기존 건축물', 1, 700, C.bld]];
+        if (t) { lines.push([h(t.use), 0.8, 400, C.txt]); lines.push([`건축면적 ${num(t.arch, 1)}㎡`, 0.8, 400, C.txt]); } else if (b.name) lines.push([h(b.name), 0.8, 400, C.txt]);
+        const wch = str => [...str.replace(/<[^>]+>/g, '')].reduce((t2, ch) => t2 + (/[ -~]/.test(ch) ? 0.55 : 0.92), 0);
+        const k = Math.min(1, ...lines.map(l => room / (wch(l[0]) * fs * l[1]))), gap = fs * 1.15 * k, y00 = bp[1] + gap * (lines.length - 1) / 2;
+        return `<polygon points="${P(b.pts)}" fill="${C.fill}" stroke="${C.bld}" stroke-width="2.6" stroke-linejoin="miter" ${line}/>` + lines.map((l, i) => tx(bp[0], y00 - gap * i, l[0], `fill="${l[3]}" font-weight="${l[2]}" font-size="${fs * l[1] * k}"`)).join('');
+      }).join('');
       if (grow) out += fp.map(r => R(r, `fill="none" stroke="${C.top}" stroke-width="1.2" stroke-dasharray="6 3" ${line}`)).join('');
       return out + '<!--ex-->';
     }
@@ -243,7 +278,7 @@ function sunSvg(p, a) {
   const X = x => (x <= D0 ? x : D0 + (Math.min(x, bound) - D0) * (N ? Nv / N : 0));
   const W = D0 + Nv, x0 = -Math.max(3.5, W * 0.1), x1 = W + Math.max(2.5, W * 0.08), Hv = H + 1.5;
   const fs = Math.max((x1 - x0) / 46, Hv / 20), Y = z => H + 0.5 - z, line = 'vector-effect="non-scaling-stroke"';
-  const T = (x, y, t, o = '') => `<text x="${x}" y="${y}" font-size="${fs}" ${o}>${t}</text>`;
+  const T = (x, y, t, o = '') => `<text x="${x}" y="${y}"${/font-size=/.test(o) ? '' : ` font-size="${fs}"`} ${o}>${t}</text>`;
   // 사선: 높이 z 에서 경계(도로 반대편)까지 필요한 거리 → 허용선
   const prof = [];
   for (let z = 0; z <= H + 0.001; z += 0.25) {
@@ -411,7 +446,7 @@ async function libRender() {
 
 const S = {
   site: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>대지 · 도로</h3><div class="row"><button class="btn g" data-act="lookup">브이월드 조회</button><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음 열기</a></div></div><div class="fig">${planSvg(p, c.alt, '대지')}</div>
-   <p class="sample" style="margin:10px 0 0">${p.polygon ? (p.fit ? `지적 경계를 실측 그대로 표시합니다. 점선은 경계 안에 들어가는 가장 큰 사각형(${p.fit.w}×${p.fit.d}m)이고 건물은 그 안에 배치합니다. 건폐율·용적률은 대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로는 주변 지적도(지목 도로)에서 폭을 재서 넣었습니다.' : ''}` : '브이월드 지적 경계를 면적에 맞춰 표시합니다. 규모 계산은 외접 사각형 기준입니다.') : '가로·세로로 만든 사각형 대지입니다.'}</p></div>
+   <p class="sample" style="margin:10px 0 0">${p.polygon && p.fit && D.bldreg && D.bldreg.existing(p) && (p.bldPolys || []).some(b => b.on) ? `일점쇄선은 지적 경계, 굵은 선은 기존 건물(국토부 건물도형)입니다. 빗금은 대지 안의 현황 공지이고 숫자는 건물 벽에서 경계까지 거리입니다. 건물 위치는 항공사진과 맞춰 확인했으며 건폐율·용적률은 건축물대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로 폭은 주변 지적도(지목 도로)에서 쟀습니다.' : ''}` : p.polygon ? (p.fit ? `지적 경계를 실측 그대로 표시합니다. 점선은 경계 안에 들어가는 가장 큰 사각형(${p.fit.w}×${p.fit.d}m)이고 건물은 그 안에 배치합니다. 건폐율·용적률은 대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로는 주변 지적도(지목 도로)에서 폭을 재서 넣었습니다.' : ''}` : '브이월드 지적 경계를 면적에 맞춰 표시합니다. 규모 계산은 외접 사각형 기준입니다.') : '가로·세로로 만든 사각형 대지입니다.'}</p></div>
    <div class="card"><div class="ttl"><h3>대지 조건</h3><span class="chip">입력하면 바로 반영</span></div>
    ${inp(p, 'name', '프로젝트명')}${D.bldreg ? D.bldreg.kindFields(p) : ''}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
    <div class="two">${inp(p, 'area', '대지면적(㎡)', 'number')}${inp(p, 'jimok', '지목')}</div>
