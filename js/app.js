@@ -200,12 +200,27 @@ function planSvg(p, a, label, theme) {
   ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => tx(v[0] - p.fit.x, v[1] - p.fit.y, `${+p['road' + k]}m 도로`, `fill="${C.txt2}"`)).join('') : rd.map(r => tx((r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2, h(r.label), `fill="${C.txt2}"`)).join('')}
   <polygon points="${P(site)}" fill="none" stroke="${C.site}" stroke-width="1.6" stroke-dasharray="10 3 2 3" ${line}/>
   ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
-  ${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
+  ${(() => {
+    // 기존 건축물(브이월드 건물 외곽): 주변은 옅게, 대지 안은 기존 건물선
+    const bl = p.fit && D.sitegeo && p.bldPolys ? p.bldPolys.map(b => Object.assign({}, b, { pts: D.sitegeo.shift(p, [b.pts])[0] })) : [];
+    const ex = bl.filter(b => b.on), ctx = bl.filter(b => !b.on);
+    const keep = D.bldreg && D.bldreg.existing(p), grow = (p.kinds || []).some(k => /증축|개축|재축/.test(k));
+    const cen = pts => [pts.reduce((t, q) => t + q[0], 0) / pts.length, pts.reduce((t, q) => t + q[1], 0) / pts.length];
+    const t = (p.bld && p.bld.title && p.bld.title[0]) || null;
+    let out = ctx.map(b => `<polygon points="${P(b.pts)}" fill="${pr ? '#eceef1' : 'rgba(255,255,255,.05)'}" stroke="${C.nb}" stroke-width=".8" ${line}/>`).join('');
+    if (keep && ex.length) {
+      out += ex.map(b => { const [ex0, ey0] = cen(b.pts); return `<polygon points="${P(b.pts)}" fill="${C.fill}" stroke="${C.bld}" stroke-width="2.6" stroke-linejoin="miter" ${line}/>` + tx(ex0, ey0 + fs * 0.7, `<tspan font-weight="700">${(() => { const up = t ? t.up : b.up, dn = t ? t.down : b.down; return up ? `기존 ${dn ? 'B' + dn + '/' : ''}${up}F` : '기존 건축물'; })()}</tspan>`, `fill="${C.bld}"`) + tx(ex0, ey0 - fs * 0.7, t ? `${h(t.use)} · ${num(t.arch, 1)}㎡` : h(b.name), `fill="${C.txt}" font-size="${fs * 0.8}"`); }).join('');
+      if (grow) out += fp.map(r => R(r, `fill="none" stroke="${C.top}" stroke-width="1.2" stroke-dasharray="6 3" ${line}`)).join('');
+      return out + '<!--ex-->';
+    }
+    return out + ex.map(b => `<polygon points="${P(b.pts)}" fill="none" stroke="${C.top}" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('');
+  })()}
+  ${D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
   ${fp.map(r => R(r, `fill="${C.fill}" stroke="${C.fill}" stroke-width=".5" ${line}`)).join('')}
   ${segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
   ${segs(fp, `stroke="${C.bld}" stroke-width="2.6" stroke-linecap="square"`)}
-  ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}
-  ${a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
+  ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}
+  ${D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on) ? '' : a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
   <g transform="translate(${x1 - fs * 1.6} ${y0 + fs * 1.4})"><path d="M0 ${-fs} L${fs * 0.45} ${fs * 0.5} L0 ${fs * 0.2} L${-fs * 0.45} ${fs * 0.5} Z" fill="${C.txt}"/><text y="${fs * 1.6}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle">N</text></g>
   <g transform="translate(${x0 + fs} ${y1 - fs * 1.2})"><line x1="0" y1="0" x2="${bar}" y2="0" stroke="${C.txt}" stroke-width="1.5" ${line}/><line x1="0" y1="${-fs * .3}" x2="0" y2="${fs * .3}" stroke="${C.txt}" ${line}/><line x1="${bar}" y1="${-fs * .3}" x2="${bar}" y2="${fs * .3}" stroke="${C.txt}" ${line}/><text x="${bar + fs * .4}" y="0" font-size="${fs * .75}" fill="${C.txt}" dominant-baseline="middle">${bar}m</text></g></svg>`;
 }
@@ -765,7 +780,7 @@ document.addEventListener('change', e => {
   else {
     const k = el.dataset.p;
     p[k] = NUMERIC.includes(k) ? Math.max(0, +el.value || 0) : el.value;
-    if (k === 'addr') { p.pnus = null; p.origin = null; p.lotPolys = null; p.eum = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; p.polygon = null; p.jiga = ''; p.layers = null; p.zoneSrc = ''; p.eumChecked = false; }
+    if (k === 'addr') { p.bldPolys = null; p.bld = null; p.pnus = null; p.origin = null; p.lotPolys = null; p.eum = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; p.polygon = null; p.jiga = ''; p.layers = null; p.zoneSrc = ''; p.eumChecked = false; }
     if (k === 'floorsAuto') { p.floorsAuto = el.value !== 'false'; save(); route(); return; }
     if (k === 'zone') p.zoneSrc = '';
     if (k === 'width' || k === 'depth') { p.polygon = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; }

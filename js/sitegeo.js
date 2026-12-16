@@ -112,6 +112,18 @@ async function analyze(p, ring, q, jsonp) {
     const r = await jsonp('https://api.vworld.kr/req/data?' + q({ service: 'data', request: 'GetFeature', data: 'LP_PA_CBND_BUBUN', geomFilter: box, crs: 'EPSG:4326', size: 1000, geometry: 'true' }));
     feats = (r.response && r.response.result && r.response.result.featureCollection.features) || [];
   } catch (e) { feats = []; }
+  // 건물 외곽(도로명주소 건물 LT_C_SPBD): 대지 안 = 기존 건축물, 밖 = 주변 맥락
+  let bf = [];
+  try {
+    const r = await jsonp('https://api.vworld.kr/req/data?' + q({ service: 'data', request: 'GetFeature', data: 'LT_C_SPBD', geomFilter: box, crs: 'EPSG:4326', size: 1000, geometry: 'true' }));
+    bf = (r.response && r.response.result && r.response.result.featureCollection.features) || [];
+  } catch (e) { bf = []; }
+  p.bldPolys = bf.map(f => {
+    const pts = outer(f.geometry).slice(0, -1).map(P), pr = f.properties || {};
+    const inn = pts.filter(c => pip(c[0], c[1], site)).length / Math.max(1, pts.length);
+    const cx = pts.reduce((t, c) => t + c[0], 0) / pts.length, cy = pts.reduce((t, c) => t + c[1], 0) / pts.length;
+    return { pts, up: +pr.gro_flo_co || 0, down: +pr.und_flo_co || 0, name: (pr.bld_nm || pr.buld_nm || '').trim(), on: inn >= 0.5 || pip(cx, cy, site) };
+  }).filter(b => b.pts.length > 2);
   const roads = [], nbr = [];
   const sx = site.map(c => c[0]), sy = site.map(c => c[1]);
   const W0 = Math.min(...sx) - pad, W1 = Math.max(...sx) + pad, H0 = Math.min(...sy) - pad, H1 = Math.max(...sy) + pad;
