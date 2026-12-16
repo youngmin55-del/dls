@@ -438,10 +438,18 @@ const S = {
    <div class="card"><div class="ttl"><h3>전체 일정</h3><span class="chip">약 ${c.sch.total}개월</span></div>${gantt(c)}
    <label class="f">착수 월<input class="fi" type="month" data-p="start" value="${h(p.start)}"></label>
    <div class="grid g3">${D.PHASES.map(([k, l]) => `<label class="f">${l}(개월)<input class="fi" type="number" step="0.5" min="0" data-m="${k}" value="${p.months[k] || ''}" placeholder="${k === 'build' ? '자동' : ''}"></label>`).join('')}</div></div></div>${bdCard(p, c)}${estCard(p, c)}`,
-  report: (p, c) => `<div class="card noprint" style="margin-bottom:14px"><div class="ttl" style="margin:0"><h3>건축주 미팅용 보고서</h3><div class="row"><button class="btn" data-act="print">PDF (인쇄)</button><button class="btn g" data-x="hwpx">한글(.hwpx)</button><button class="btn g" data-x="xlsx">엑셀</button></div></div></div>
-   <div class="report">${reportPages(p, c)}</div>`
+  report: (p, c) => `<div class="card noprint" style="margin-bottom:14px"><div class="ttl" style="margin:0"><h3>건축주 미팅용 보고서</h3><div class="row"><button class="btn ${repEditing ? '' : 'g'}" data-act="repedit">${repEditing ? '편집 마침' : '글 고치기'}</button>${p.repEdit ? '<button class="btn g" data-act="represet">자동 내용으로 되돌리기</button>' : ''}<button class="btn" data-act="print">PDF (인쇄)</button><button class="btn g" data-x="hwpx">한글(.hwpx)</button><button class="btn g" data-x="xlsx">엑셀</button></div></div>
+   ${repEditing ? '<p class="note" style="margin:10px 0 0">보고서의 글자를 눌러 바로 고치세요. 고친 내용은 이 프로젝트에 저장되고, 인쇄(PDF)에 그대로 나옵니다.</p>' : p.repEdit ? `<p class="note w" style="margin:10px 0 0">고친 보고서(${h(p.repEdit.at.slice(0, 16).replace('T', ' '))})를 보여주고 있습니다. 검토 내용을 바꿨다면 "자동 내용으로 되돌리기" 후 다시 고치세요.</p>` : ''}</div>
+   <div class="report${repEditing ? ' editing' : ''}" ${repEditing ? 'contenteditable="true" spellcheck="false"' : ''}>${p.repEdit ? p.repEdit.html : reportPages(p, c)}</div>`
 };
 // 건축주 보고서: 흰 종이(A4 가로), 결론 먼저, 표·도면 위주
+let repEditing = false;
+// 편집 중 입력은 바로 저장
+document.addEventListener('input', e => {
+  const box = e.target.closest && e.target.closest('.report.editing'); if (!box) return;
+  const p = current(); if (!p) return;
+  clearTimeout(box._t); box._t = setTimeout(() => { p.repEdit = { html: box.innerHTML, at: new Date().toISOString() }; save(); }, 400);
+});
 function reportFindings(p, c) {
   const a = c.alt, A = c.alts, F = [];
   const best = A.reduce((m, x) => (x.gfa > m.gfa ? x : m), A[0]);
@@ -685,7 +693,9 @@ document.addEventListener('click', e => {
     else { el.dataset.sure = 1; el.textContent = '정말 삭제'; setTimeout(() => { delete el.dataset.sure; el.textContent = '삭제'; }, 3000); }
   } else if ((el = t('[data-act]'))) {
     const a = el.dataset.act;
-    if (a === 'print') window.print();
+    if (a === 'print') { repEditing = false; window.print(); }
+    else if (a === 'repedit') { const p = current(); if (repEditing) { const box = document.querySelector('.report'); if (box) { p.repEdit = { html: box.innerHTML, at: new Date().toISOString() }; save(); } } repEditing = !repEditing; route(); }
+    else if (a === 'represet') { const p = current(); delete p.repEdit; repEditing = false; save(); route(); }
     else if (a === 'kbdown') {
       const p = current(), c = calc(p), t = kbPick(p, c);
       kbDoc(t).then(doc => {
