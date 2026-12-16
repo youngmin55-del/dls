@@ -49,17 +49,27 @@ function roadWidths(site, fitR, roads) {
   const step = 0.25, which = (x, y) => roads.findIndex(r => pip(x, y, r));
   const wid = roads.map(r => { const P = perim(r); return P > 0 ? 2 * areaOf(r) / P : 0; });
   const side = (pts, dx, dy) => {
-    const hit = {}, at = {};
+    const hit = {}, at = {}, cross = {};
     pts.forEach(([x, y]) => {
       let t = 0;
       while (t < 60 && pip(x + dx * t, y + dy * t, site)) t += step;   // 대지 밖으로
-      for (let u = t; u < t + 3; u += step) { const k = which(x + dx * u, y + dy * u); if (k >= 0) { hit[k] = (hit[k] || 0) + 1; (at[k] = at[k] || []).push([x + dx * (u + 1.5), y + dy * (u + 1.5)]); return; } }
+      for (let u = t; u < t + 3; u += step) {
+        const k = which(x + dx * u, y + dy * u);
+        if (k >= 0) {
+          // 이 방향으로 도로를 가로지른 길이(건너편까지)
+          let e = u; while (e < u + 60 && pip(x + dx * e, y + dy * e, roads[k])) e += step;
+          hit[k] = (hit[k] || 0) + 1; (at[k] = at[k] || []).push([x + dx * (u + 1.5), y + dy * (u + 1.5)]); (cross[k] = cross[k] || []).push(e - u); return;
+        }
+      }
     });
     const ks = Object.keys(hit).filter(k => hit[k] >= 2);
     if (!ks.length) return 0;
     const k = ks.sort((a, b) => hit[b] - hit[a])[0];
     const ps = at[k], c = [ps.reduce((t, q) => t + q[0], 0) / ps.length, ps.reduce((t, q) => t + q[1], 0) / ps.length];
-    return { w: Math.max(1, Math.round(wid[k] * 2) / 2), at: c };
+    // 폭 = min(평균 폭 2A/P, 가로지른 길이의 중앙값): 큰 교차로·넓은 도로망 필지의 과대 측정 방지
+    const cs = cross[k].slice().sort((p1, p2) => p1 - p2), med = cs[Math.floor(cs.length / 2)];
+    const w0 = Math.min(wid[k] || med, med || wid[k]);
+    return { w: Math.max(1, Math.round(w0 * 2) / 2), at: c };
   };
   const { x, y, w, d } = fitR, n = 9, along = (a, b) => Array.from({ length: n }, (_, k) => a + (b - a) * (k + 0.5) / n);
   const S = side(along(x, x + w).map(v => [v, y + 0.1]), 0, -1), N = side(along(x, x + w).map(v => [v, y + d - 0.1]), 0, 1),

@@ -185,22 +185,47 @@ function planSvg(p, a, label) {
   <text x="${x1 - fs}" y="${y0 + fs * 1.4}" font-size="${fs * 1.2}" fill="#85ced1" text-anchor="end">N ↑</text></svg>`;
 }
 function sunSvg(p, a) {
-  const s = a.env.s, N = +p.roadN || 0, H = Math.max(14, a.height + 3), apply = D.sunOn(p);
-  const x0 = -2, x1 = s.d + N + 3, y1 = H + 2;
-  const Y = z => y1 - z, fs = Math.max(x1 - x0, y1) / 34, line = 'vector-effect="non-scaling-stroke"';
-  const poly = D.sunProfile(p, H).map(v => `${s.d + N - v[1]},${y1 - v[0]}`).join(' ');
-  const bound = s.d + N;
+  // 정북 단면: 왼쪽 남 → 오른쪽 북. 대지는 실제 축척, 넓은 도로는 줄여 그리고 실제 폭을 적는다
+  const s = a.env.s, D0 = +s.d || 0, N = Math.max(0, +p.roadN || 0), apply = D.sunOn(p);
+  const bh = +a.height || 0, H = Math.max(12, Math.ceil(bh + 4));
+  const cut = N > 10, Nv = cut ? 7 : N, bound = D0 + N;
+  const X = x => (x <= D0 ? x : D0 + (Math.min(x, bound) - D0) * (N ? Nv / N : 0));
+  const W = D0 + Nv, x0 = -Math.max(3.5, W * 0.1), x1 = W + Math.max(2.5, W * 0.08), Hv = H + 1.5;
+  const fs = Math.max((x1 - x0) / 46, Hv / 20), Y = z => H + 0.5 - z, line = 'vector-effect="non-scaling-stroke"';
+  const T = (x, y, t, o = '') => `<text x="${x}" y="${y}" font-size="${fs}" ${o}>${t}</text>`;
+  // 사선: 높이 z 에서 경계(도로 반대편)까지 필요한 거리 → 허용선
+  const prof = [];
+  for (let z = 0; z <= H + 0.001; z += 0.25) {
+    const x = bound - D.sunSetback(Math.min(z, H), p.sunRule);
+    if (x >= -1) prof.push([X(Math.max(x, x0 + 0.2)), Y(z)]);
+  }
+  // 건물 북쪽 면에서의 허용 높이
+  const lo = a.floors.length ? Math.min(...a.floors.flatMap(f => f.rects.map(r => r[1]))) : 0;
+  const hi = a.floors.length ? Math.max(...a.floors.flatMap(f => f.rects.map(r => r[3]))) : 0;
+  // 층마다 북쪽 끝(윗면 높이 기준)이 사선 안에 있는지
+  const bad = apply ? a.floors.filter(f => D.sunSetback(f.z1, p.sunRule) > bound - Math.max(...f.rects.map(r => r[3])) + 0.05).map(f => f.f + 'F') : [];
+  const ok = !bad.length;
   const floors = a.floors.map(f => {
-    const lo = Math.min(...f.rects.map(r => r[1])), hi = Math.max(...f.rects.map(r => r[3]));
-    return `<rect x="${lo}" y="${Y(f.z1)}" width="${hi - lo}" height="${f.z1 - f.z0}" fill="rgba(133,206,209,.25)" stroke="#85ced1" ${line}/><text x="${(lo + hi) / 2}" y="${Y((f.z0 + f.z1) / 2)}" font-size="${fs}" fill="#eef1f8" text-anchor="middle" dominant-baseline="middle">${f.f}F</text>`;
+    const l = Math.min(...f.rects.map(r => r[1])), h2 = Math.max(...f.rects.map(r => r[3])), fh = f.z1 - f.z0;
+    return `<rect x="${l}" y="${Y(f.z1)}" width="${h2 - l}" height="${fh}" fill="rgba(133,206,209,.22)" stroke="#85ced1" ${line}/>` +
+      `<text x="${(l + h2) / 2}" y="${Y((f.z0 + f.z1) / 2)}" font-size="${Math.min(fs, fh * 0.5)}" fill="#eef1f8" text-anchor="middle" dominant-baseline="central">${f.f}F</text>`;
   }).join('');
-  return `<svg viewBox="${x0} 0 ${x1 - x0} ${y1 + 2.5}" role="img" aria-label="정북 일조 단면 (왼쪽 남, 오른쪽 북)">
-  <line x1="${x0}" y1="${Y(0)}" x2="${x1}" y2="${Y(0)}" stroke="#2f4370" stroke-width="2" ${line}/>
-  <line x1="${bound}" y1="${Y(H)}" x2="${bound}" y2="${Y(0)}" stroke="#e9568a" stroke-dasharray="5 5" ${line}/>
-  <text x="${bound - fs / 2}" y="${fs * 1.2}" font-size="${fs}" fill="#e9568a" text-anchor="end">${N ? '도로 반대편 경계' : '정북 인접대지경계'}</text>
-  ${apply ? `<polyline points="${poly}" fill="none" stroke="#f2c46b" stroke-width="2" ${line}/>` : ''}
+  const gy = Y(0);
+  const road = N ? `<rect x="${D0}" y="${gy}" width="${Nv}" height="${fs * 0.6}" fill="#2f4370"/>${T(D0 + fs * .3, gy + fs * 1.9, `도로 ${N}m`, 'fill="#a9abc6"')}` +
+    (cut ? `<path d="M${D0 + Nv / 2 - fs * .5} ${gy - fs * .9} l${fs * .4} ${fs * 1.8} M${D0 + Nv / 2} ${gy - fs * .9} l${fs * .4} ${fs * 1.8}" stroke="#a9abc6" stroke-width="1.5" fill="none" ${line}/>` : '') : '';
+  const note = !apply ? '일조사선 적용 제외 지역' : ok ? `모든 층이 일조사선 안에 있음 (계획 높이 ${D.r1(bh)}m)` : `${bad.join('·')} 일조사선 초과 — 북쪽 후퇴 필요`;
+  return `<svg viewBox="${x0} 0 ${x1 - x0} ${Hv + fs * 4}" role="img" aria-label="정북 일조 단면 (왼쪽 남, 오른쪽 북)">
+  <line x1="${x0}" y1="${gy}" x2="${x1}" y2="${gy}" stroke="#3a4f7e" stroke-width="2" ${line}/>
+  ${road}
+  <line x1="0" y1="${Y(H)}" x2="0" y2="${gy}" stroke="#a9abc6" stroke-dasharray="3 4" ${line}/>
+  <line x1="${D0}" y1="${Y(H)}" x2="${D0}" y2="${gy}" stroke="#a9abc6" stroke-dasharray="3 4" ${line}/>
+  ${N ? T(D0 - fs * .3, gy + fs * 1.9, '대지경계', 'fill="#a9abc6" text-anchor="end"') : ''}
+  ${N ? `<line x1="${X(bound)}" y1="${Y(H)}" x2="${X(bound)}" y2="${gy}" stroke="#e9568a" stroke-dasharray="5 4" ${line}/>${T(0, 0, '도로 반대편 경계', `fill="#e9568a" text-anchor="end" transform="translate(${X(bound) + fs * 1.1} ${Y(H) + fs * .3}) rotate(-90)"`)}` : `${T(0, 0, '정북 인접대지', `fill="#e9568a" text-anchor="end" transform="translate(${D0 + fs * 1.1} ${Y(H) + fs * .3}) rotate(-90)"`)}`}
+  ${apply ? `<polyline points="${prof.map(v => v.map(n => D.r1(n * 10) / 10).join(',')).join(' ')}" fill="none" stroke="#f2c46b" stroke-width="2" ${line}/><line x1="${x1 - fs * 6.2}" y1="${gy + fs * 3.05}" x2="${x1 - fs * 4.6}" y2="${gy + fs * 3.05}" stroke="#f2c46b" stroke-width="2" ${line}/>${T(x1 - fs * .3, gy + fs * 3.4, '일조사선', 'fill="#f2c46b" text-anchor="end"')}` : ''}
   ${floors}
-  <text x="0" y="${Y(0) + fs * 1.4}" font-size="${fs}" fill="#a9abc6">남</text><text x="${s.d}" y="${Y(0) + fs * 1.4}" font-size="${fs}" fill="#a9abc6" text-anchor="end">북</text></svg>`;
+  ${bh ? `<line x1="${lo - fs * .5}" y1="${Y(bh)}" x2="${lo - fs * .5}" y2="${gy}" stroke="#85ced1" ${line}/>${T(lo - fs * .8, Y(bh / 2), `${D.r1(bh)}m`, 'fill="#85ced1" text-anchor="end" dominant-baseline="central"')}` : ''}
+  ${T(x0 + fs * .4, gy + fs * 1.9, '남', 'fill="#a9abc6"')}${T(x1 - fs * .3, gy + fs * 1.9, '북', 'fill="#a9abc6" text-anchor="end"')}
+  ${T(x0 + fs * .4, gy + fs * 3.4, note, `fill="${ok ? '#85ced1' : '#f2c46b'}"`)}</svg>`;
 }
 function massSvg(alts) {
   // 등각투상
@@ -349,7 +374,7 @@ const S = {
   scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}${inp(p, 'maxFloors', '최대 층수', 'number')}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
    ${scaleKpis(p, c)}<div class="card"><div class="ttl"><h3>층별 면적 · ${c.alt.name}</h3><span class="chip">연면적 ${num(c.alt.gfa, 1)}㎡ · 지상 ${c.alt.floors.length}층</span></div>${c.alt.floors.length ? floorTable(c) : '<p>이 조건으로는 층이 나오지 않습니다. 대지 크기와 이격거리를 확인해 주세요.</p>'}</div>`,
   sun: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>정북방향 일조사선 단면</h3>${D.sunApplies(p.zone) ? chip('ok', '사선 반영') : chip('', '적용 제외')}</div><div class="fig" style="min-height:320px">${sunSvg(p, c.alt)}</div></div>
-   <div class="card"><h3 style="font-size:17px;margin-bottom:10px">스케치업으로 보내기</h3><p style="color:var(--sub);margin:0 0 14px">대지·사선 범위·선택안 볼륨을 루비 스크립트로 받습니다. 스케치업 루비 콘솔에서 <b>load "파일경로"</b> 로 불러옵니다.</p>
+   <div class="card"><h3 style="font-size:17px;margin-bottom:10px">스케치업으로 보내기</h3><p style="color:var(--sub);margin:0 0 14px">대지·사선 범위·선택안 볼륨을 스케치업 파일로 받습니다. 스케치업에 DLS 확장이 설치돼 있으면 내려받는 즉시 .skp로 바뀝니다.</p>
    <div class="row"><button class="btn" data-x="rbsun">스케치업 파일 (.skp)</button><button class="btn g" data-act="print">단면 포함 PDF</button></div>
    <div style="margin-top:16px"><label class="f">일조 기준<select class="fi" data-p="sunRule"><option value="busan" ${p.sunRule !== 'relaxed' ? 'selected' : ''}>부산 건축조례 현행 (10m 초과 1/2)</option><option value="relaxed" ${p.sunRule === 'relaxed' ? 'selected' : ''}>법 개정 완화 (10~17m 5m) — 조례 개정 확인 후</option></select></label>
    <label class="f">정북 인접대지<select class="fi" data-p="sunSkip"><option value="">일조 적용</option><option value="1" ${p.sunSkip ? 'selected' : ''}>예외 (비주거 용도지역 인접 등) — 근거 확인</option></select></label>
@@ -359,7 +384,7 @@ const S = {
    <div class="card">${altCompare(c)}</div>
    <div class="row" style="margin-top:14px"><button class="btn" data-x="dxf">지스타캐드 배치도 (DXF)</button><button class="btn g" data-x="xlsx">비교표 엑셀</button></div>`,
   sketch: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>SITE 모델링</h3></div>${[['대지·도로', '대지 경계와 접도 도로를 면으로 생성', 'ok', '포함'], ['지적 경계', p.polygon ? '브이월드 지적 형상 반영' : '브이월드 조회 전에는 사각형 대지', p.polygon ? 'ok' : 'chk', p.polygon ? '포함' : '조회 필요'], ['지형(고저차)', '아래 주변 대지 모델에서 등고선 간격·계단식/면 선택', 'ok', '자동'], ['주변 건물', '아래 주변 대지 모델 (지상층수 × 3.3m)', 'ok', '자동']].map(r => `<div class="pj" style="cursor:default"><b>${r[0]}</b><span class="chip ${r[2]}">${r[3]}</span><small>${r[1]}</small></div>`).join('')}</div>
-   <div class="card"><div class="ttl"><h3>Mass 대안</h3><span class="chip">일조사선 · 배치 · 규모 반영</span></div><div class="fig" style="min-height:260px">${massSvg(c.alts)}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="rb">SITE + Mass 3안 (.skp)</button></div><p class="sample" style="margin:12px 0 0">스케치업 2018: 윈도우 › Ruby 콘솔 › load "C:/…/파일명.rb"</p></div></div>${D.site3d ? D.site3d.card(p) : ''}`,
+   <div class="card"><div class="ttl"><h3>Mass 대안</h3><span class="chip">일조사선 · 배치 · 규모 반영</span></div><div class="fig" style="min-height:260px">${massSvg(c.alts)}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="rb">SITE + Mass 3안 (.skp)</button></div></div></div>${D.site3d ? D.site3d.card(p) : ''}`,
   check: (p, c) => `<div class="card" id="kbbox" style="margin-bottom:14px"><h3 style="font-size:17px">한국건축규정 체크리스트 불러오는 중…</h3></div><div class="card"><div class="ttl"><h3>법규검토서 (회사 양식)</h3><div class="row"><button class="btn" data-x="rvx">엑셀</button><button class="btn g" data-x="rvh">한글(.hwpx)</button></div></div><p style="color:var(--sub);margin:-4px 0 12px;font-size:13.5px">적용사항은 계획에 맞춰 자동으로 채워집니다. 칸을 고치면 고친 내용이 출력됩니다. 조항·기준은 접수 전에 현행 법령과 대조해 주세요.</p>
    ${D.company.review(p, c.alt).map(([title, items]) => `<h4 style="margin:18px 0 6px">${title}</h4><table class="stack rv"><thead><tr>${D.company.HEAD.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${items.map(it => `<tr><td data-l="항목"><b>${h(it.item)}</b></td><td data-l="법규">${h(it.law)}</td><td data-l="내용">${h(it.text)}</td><td data-l="적용"><textarea class="fi" rows="2" data-rv="${it.key}" aria-label="${h(it.item)} 적용사항" placeholder="${h(it.auto)}">${h(it.value)}</textarea></td></tr>`).join('')}</tbody></table>`).join('')}</div>`,
   cost: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>전체 사업비</h3><span class="chip chk">토지비 제외 · 단가는 설정에서</span></div>${costTable(c)}</div>
