@@ -53,7 +53,8 @@ function roadWidths(site, fitR, roads) {
     pts.forEach(([x, y]) => {
       let t = 0;
       while (t < 60 && pip(x + dx * t, y + dy * t, site)) t += step;   // 대지 밖으로
-      for (let u = t; u < t + 3; u += step) {
+      // 대지 경계 바로 바깥(0.8m 안)에 붙은 도로만 접도 도로로 본다
+      for (let u = t; u < t + 0.8; u += step) {
         const k = which(x + dx * u, y + dy * u);
         if (k >= 0) {
           // 이 방향으로 도로를 가로지른 길이(건너편까지)

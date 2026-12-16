@@ -186,7 +186,14 @@ function planSvg(p, a, label) {
 }
 function sunSvg(p, a) {
   // 정북 단면: 왼쪽 남 → 오른쪽 북. 대지는 실제 축척, 넓은 도로는 줄여 그리고 실제 폭을 적는다
-  const s = a.env.s, D0 = +s.d || 0, N = Math.max(0, +p.roadN || 0), apply = D.sunOn(p);
+  const s = a.env.s, apply = D.sunOn(p);
+  // 대지 형상 칸이면 사선 여유가 가장 작은 세로 줄을 단면 위치로 잡는다 (칸마다 정북 경계가 다름)
+  const top = a.floors.length ? a.floors[a.floors.length - 1] : null;
+  let gov = null;
+  if (top) top.rects.filter(r => r.length > 6).forEach(r => { const m = r[4] - r[3]; if (!gov || m < gov.m) gov = { m, r }; });
+  const xc = gov ? (gov.r[0] + gov.r[2]) / 2 : null;
+  const D0 = gov ? gov.r[6] : (+s.d || 0), N = gov ? (gov.r[5] ? Math.max(0, +p.roadN || 0) : 0) : Math.max(0, +p.roadN || 0);
+  a = Object.assign({}, a, { floors: a.floors.map(f => Object.assign({}, f, { rects: xc == null ? f.rects : f.rects.filter(r => r[0] <= xc && r[2] >= xc) })).filter(f => f.rects.length) });
   const bh = +a.height || 0, H = Math.max(12, Math.ceil(bh + 4));
   const cut = N > 10, Nv = cut ? 7 : N, bound = D0 + N;
   const X = x => (x <= D0 ? x : D0 + (Math.min(x, bound) - D0) * (N ? Nv / N : 0));

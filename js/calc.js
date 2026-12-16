@@ -85,37 +85,116 @@ function northLimit(p, e, h) {
 }
 
 const rectArea = r => Math.max(0, r[2] - r[0]) * Math.max(0, r[3] - r[1]);
-const clipN = (rs, y) => rs.map(r => [r[0], r[1], r[2], Math.min(r[3], y)]).filter(r => rectArea(r) > 0.5);
+// 북쪽 자르기. 대지 형상 칸(r[4] = 그 칸의 정북 기준 경계 y)은 칸마다 일조사선을 따로 적용
+const clipN = (rs, y, p, h) => rs.map(r => {
+  let lim = y;
+  if (r.length > 4 && p) lim = sunOn(p) ? r[4] - sunSetback(h, p.sunRule) : Infinity;
+  const o = r.slice(); o[3] = Math.min(r[3], lim); return o;
+}).filter(r => rectArea(r) > 0.5);
 const sumArea = rs => rs.reduce((a, r) => a + rectArea(r), 0);
 // 면적을 target 이하로: 남쪽을 깎음
 function trimTo(rs, target) {
   if (sumArea(rs) <= target) return rs;
   let lo = Math.min(...rs.map(r => r[1])), hi = Math.max(...rs.map(r => r[3]));
-  const cut = y => rs.map(r => [r[0], Math.max(r[1], y), r[2], r[3]]).filter(r => rectArea(r) > 0);
+  const cut = y => rs.map(r => { const o = r.slice(); o[1] = Math.max(r[1], y); return o; }).filter(r => rectArea(r) > 0);
   for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; sumArea(cut(m)) > target ? lo = m : hi = m; }
   return cut(hi);
 }
 
-const ALT_NAMES = ['A안 · 남향 일자형', 'B안 · ㄱ자 마당형', 'C안 · 필로티 주차형'];
-const ALT_DESC = ['남측을 비워 채광과 주차 마당 확보', '서측 날개로 마당을 감싸는 배치', '1층을 필로티 주차로 쓰고 상부에 면적 확보'];
+const ALT_NAMES = ['A안 · 건폐율 최대형', 'B안 · ㄱ자 마당형', 'C안 · 필로티 주차형'];
+const ALT_DESC = ['실제 대지 형상을 따라 법정 건폐율까지 채움 (북쪽부터, 남측 여유)', '서측 날개로 마당을 감싸는 배치', '1층을 필로티 주차로 쓰고 상부에 면적 확보'];
+
+// 실제 대지 경계(브이월드 지적)에서 이격을 뺀 건축 가능 영역을 0.5m 칸으로 나눈다
+const pipC = (x, y, pl) => { let c = false; for (let i = 0, j = pl.length - 1; i < pl.length; j = i++) { const [xi, yi] = pl[i], [xj, yj] = pl[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+const segD = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((x - a[0]) * dx + (y - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy); };
+const _pf = {};
+function polyCells(p) {
+  if (!p.fit || !p.polygon || p.polygon.length < 3 || !g.DLS.sitegeo) return null;
+  const poly = g.DLS.sitegeo.shift(p, [p.polygon])[0];
+  const roads = p.roadPolys && p.roadPolys.length ? g.DLS.sitegeo.shift(p, p.roadPolys) : [];
+  const front = Math.max(+p.front || 0, pnum(p, 'front')), side = Math.max(+p.side || 0, pnum(p, 'side'), g.DLS.rules.sideMin(p.zone));
+  const key = JSON.stringify([poly, roads.length, front, side, +p.roadN || 0]);
+  if (_pf.k === key) return _pf.v;
+  const n = poly.length;
+  const edges = poly.map((a, i) => {
+    const b = poly[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    let nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
+    if (pipC(mx + nx * 0.3, my + ny * 0.3, poly)) { nx = -nx; ny = -ny; }
+    const road = roads.some(r => pipC(mx + nx * 1.2, my + ny * 1.2, r));
+    return { a, b, road, sb: road ? front : side };
+  });
+  const ok = (x, y) => pipC(x, y, poly) && edges.every(E => segD(x, y, E.a, E.b) >= E.sb - 1e-6);
+  const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+  const X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys), cw = 0.5, st = 0.1;
+  const cols = [];
+  for (let x = Math.floor(X0 / cw) * cw; x < X1; x += cw) {
+    const probes = [x + 0.02, x + cw / 2, x + cw - 0.02];
+    let best = null, run = null, top = -Infinity;
+    for (let y = Y0; y <= Y1 + 1e-9; y += st) {
+      if (pipC(x + cw / 2, y, poly)) top = y;
+      if (probes.every(px => ok(px, y))) { run = run ? [run[0], y] : [y, y]; if (!best || run[1] - run[0] > best[1] - best[0]) best = run; }
+      else run = null;
+    }
+    if (!best || best[1] - best[0] < 1) continue;
+    // 이 칸의 북쪽 경계가 도로면 도로 반대편 경계가 기준
+    let nE = null, dm = Infinity;
+    edges.forEach(E => { const d = segD(x + cw / 2, top, E.a, E.b); if (d < dm) { dm = d; nE = E; } });
+    const bnd = top + (nE && nE.road ? (+p.roadN || 0) : 0);
+    cols.push([r1(x), r1(best[0]), r1(x + cw), r1(best[1]), r1(bnd), nE && nE.road ? 1 : 0, r1(top)]);
+  }
+  // 같은 범위의 이웃 칸은 합친다
+  const out = [];
+  cols.forEach(c => { const l = out[out.length - 1]; if (l && Math.abs(l[2] - c[0]) < 1e-6 && Math.abs(l[1] - c[1]) < 0.11 && Math.abs(l[3] - c[3]) < 0.11 && Math.abs(l[4] - c[4]) < 0.11 && l[5] === c[5]) l[2] = c[2]; else out.push(c.slice()); });
+  _pf.k = key; _pf.v = out;
+  return out;
+}
+
+// 정해진 모양(rs)이 건폐율에 못 미치면, 대지 형상 칸 중 비어 있는 곳(excl 제외)을 북쪽부터 더한다
+function topUp(p, rs, maxBA, excl) {
+  const cells = polyCells(p), need = maxBA - sumArea(rs);
+  if (!cells || need < 1) return rs;
+  const extra = [];
+  const minus = (c, R) => {   // 사각형 c 에서 R 과 겹치는 부분을 뺀 조각들
+    if (R[2] <= c[0] || R[0] >= c[2] || R[3] <= c[1] || R[1] >= c[3]) return [c];
+    const o = [], piece = (x0, y0, x1, y1) => { const q = c.slice(); q[0] = x0; q[1] = y0; q[2] = x1; q[3] = y1; o.push(q); };
+    const ax = Math.max(c[0], R[0]), bx = Math.min(c[2], R[2]);
+    if (ax > c[0]) piece(c[0], c[1], ax, c[3]);
+    if (bx < c[2]) piece(bx, c[1], c[2], c[3]);
+    if (R[1] > c[1]) piece(ax, c[1], bx, R[1]);
+    if (R[3] < c[3]) piece(ax, R[3], bx, c[3]);
+    return o;
+  };
+  clipN(cells, Infinity, p, 2 * p.floorH + 0.3).forEach(c => {
+    let parts = [c];
+    [...rs, ...(excl || [])].forEach(R => { parts = parts.flatMap(q => minus(q, R)); });
+    parts.filter(q => rectArea(q) > 0.3).forEach(q => extra.push(q));
+  });
+  return rs.concat(trimTo(extra, need));
+}
 
 function footprint(p, e, maxBA, i) {
   const W = e.x1 - e.x0, D = e.y1 - e.y0;
+  if (i === 0) {
+    // A안: 실제 대지 형상으로 법정 건폐율까지 (2층 높이 사선까지 같은 외곽)
+    const cells = polyCells(p);
+    if (cells && cells.length) return trimTo(clipN(cells, Infinity, p, 2 * p.floorH + 0.3), maxBA);
+  }
   if (W <= 0 || D <= 0) return [];
   const yN = northLimit(p, e, 2 * p.floorH + 0.3); // 2층까지 같은 북측선
   const Dn = Math.max(0, yN - e.y0);
   if (i === 1) {
-    const wing = Math.max(3, W * 0.42), area = Math.min(maxBA * 0.97, W * Dn);
+    const wing = Math.max(3, W * 0.42), area = Math.min(maxBA, W * Dn);
     // 북측 바 깊이 b, 서측 날개 길이 L: W*b + wing*L = area
     const b = Math.min(Dn * 0.6, Math.max(Math.min(4, Dn), area * 0.72 / W));
     const L = Math.max(0, Math.min(Dn - b, (area - W * b) / wing));
-    return [[e.x0, yN - b, e.x1, yN], [e.x0, yN - b - L, e.x0 + wing, yN - b]].filter(r => rectArea(r) > 0.5);
+    const rsB = [[e.x0, yN - b, e.x1, yN], [e.x0, yN - b - L, e.x0 + wing, yN - b]].filter(r => rectArea(r) > 0.5);
+    return topUp(p, rsB, maxBA, [[e.x0 + wing, -1e3, e.x1, yN - b]]);   // 마당은 비워 둔다
   }
-  const target = maxBA * (i === 0 ? 0.98 : 0.96);
+  const target = maxBA;
   const w = i === 0 ? W : Math.max(Math.min(W, 6), W * 0.88);
   const dep = Math.min(Dn, target / w);
   const x0 = e.x0 + (W - w) / 2;
-  return [[x0, yN - dep, x0 + w, yN]];
+  return topUp(p, [[x0, yN - dep, x0 + w, yN]], maxBA);
 }
 
 function buildAlt(p, i) {
@@ -131,7 +210,7 @@ function buildAlt(p, i) {
     const fh = +p.floorH + (f === 1 ? 0.3 : 0);
     const top = h + fh;
     if (pnum(p, 'height') && top > pnum(p, 'height') + 1e-6) break;
-    let rs = clipN(foot, northLimit(p, e, top));
+    let rs = clipN(foot, northLimit(p, e, top), p, top);
     if (pil && f === 1 && rs.length) rs = trimTo(rs, sumArea(rs) * 0.3); // 코어 + 일부 상가
     rs = trimTo(rs, Math.max(0, maxFA - used));
     const a = sumArea(rs);
@@ -142,7 +221,7 @@ function buildAlt(p, i) {
   floors.forEach((fl, k) => {
     fl.use = k === 0 ? p.use1 : (k === floors.length - 1 && floors.length > 1 ? p.useTop : p.use2);
   });
-  const ba = floors.length ? Math.max(sumArea(foot), ...floors.map(f => f.area)) : 0;
+  const ba = floors.length ? Math.floor(Math.max(sumArea(foot), ...floors.map(f => f.area)) * 10 + 1e-6) / 10 : 0;
   const gfa = r1(floors.reduce((a, f) => a + f.area, 0));
   const pilotiArea = pil && floors.length ? r1(Math.max(0, sumArea(foot) - floors[0].area)) : 0;
   const alt = {
