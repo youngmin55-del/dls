@@ -151,5 +151,19 @@ async function analyze(p, ring, q, jsonp) {
 // 규모 계산 좌표(사각형 왼쪽 아래 = 0,0)로 옮긴 다각형들
 const shift = (p, list) => (list || []).map(pts => pts.map(q => [r1(q[0] - p.fit.x), r1(q[1] - p.fit.y)]));
 
-g.DLS = Object.assign(g.DLS || {}, { sitegeo: { fit, analyze, roadWidths, shift, pip, inG } });
+// GIS 건물 외곽은 지적과 수십 cm 어긋나는 일이 많다: 대지 밖으로 나간 점은 가장 가까운 대지경계 위로 붙인다
+function snapInside(pts, poly) {
+  const near = (x, y) => {
+    let best = null, bd = Infinity;
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+      let t = L ? ((x - a[0]) * dx + (y - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+      const px = a[0] + t * dx, py = a[1] + t * dy, d = Math.hypot(x - px, y - py);
+      if (d < bd) { bd = d; best = [r1(px), r1(py)]; }
+    });
+    return best;
+  };
+  return pts.map(c => (pip(c[0], c[1], poly) ? c : near(c[0], c[1])));
+}
+g.DLS = Object.assign(g.DLS || {}, { sitegeo: { fit, analyze, roadWidths, shift, pip, inG, snapInside } });
 })(typeof window !== 'undefined' ? window : globalThis);

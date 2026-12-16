@@ -203,7 +203,7 @@ function planSvg(p, a, label, theme) {
   ${(() => {
     // 기존 건축물(브이월드 건물 외곽): 주변은 옅게, 대지 안은 기존 건물선
     const bl = p.fit && D.sitegeo && p.bldPolys ? p.bldPolys.map(b => Object.assign({}, b, { pts: D.sitegeo.shift(p, [b.pts])[0] })) : [];
-    const ex = bl.filter(b => b.on), ctx = bl.filter(b => !b.on);
+    const ex = bl.filter(b => b.on).map(b => Object.assign({}, b, { pts: D.sitegeo.snapInside(b.pts, site) })), ctx = bl.filter(b => !b.on);
     const keep = D.bldreg && D.bldreg.existing(p), grow = (p.kinds || []).some(k => /증축|개축|재축/.test(k));
     const cen = pts => [pts.reduce((t, q) => t + q[0], 0) / pts.length, pts.reduce((t, q) => t + q[1], 0) / pts.length];
     const t = (p.bld && p.bld.title && p.bld.title[0]) || null;
