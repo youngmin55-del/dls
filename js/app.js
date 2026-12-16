@@ -1,0 +1,706 @@
+// 화면: 저장, 라우팅, 단계별 화면, 내보내기
+(function () {
+'use strict';
+const D = window.DLS;
+const KEY = 'dls.v1';
+const IC = {
+  lib: '<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z"/><path d="M4 20a2 2 0 0 0 2 1h13v-3"/>',
+  comp: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  outs: '<path d="M4 7h16v13H4z"/><path d="M9 7V4h6v3M4 12h16M10 12v2h4v-2"/>',
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+  proj: '<path d="M4 4h7l2 3h7v13H4z"/>',
+  flow: '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="18" r="2"/><path d="M7 6h5a5 5 0 0 1 5 5M7 18h5a5 5 0 0 0 5-5"/>',
+  out: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  set: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'
+};
+const icon = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k]}</svg>`;
+const MENU = [['home', '홈'], ['proj', '프로젝트'], ['comp', '설계공모'], ['outs', '외주'], ['lib', '법령'], ['flow', '업무 흐름'], ['out', '출력'], ['set', '설정']];
+const STEPS = [['site', '대지정보'], ['law', '법규검토'], ['scale', '규모검토'], ['sun', '일조사선'], ['plan', '배치대안'], ['sketch', '스케치업'], ['check', '체크리스트'], ['cost', '사업비·일정'], ['report', '건축주 보고서']];
+const $ = s => document.querySelector(s), V = $('#view');
+const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (v, d) => Number(v).toLocaleString('ko-KR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._); t._ = setTimeout(() => t.classList.remove('show'), 2600); };
+
+let db = load();
+function load() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* 손상 시 새로 시작 */ }
+  d = d && typeof d === 'object' ? d : {};
+  d.projects = Array.isArray(d.projects) ? d.projects : [];
+  d.comps = Array.isArray(d.comps) ? d.comps : [];
+  d.outs = Array.isArray(d.outs) ? d.outs : [];
+  d.settings = Object.assign({ office: '디엘에스건축사사무소', architect: '이영민', vworldKey: '', domain: '' }, d.settings);
+  d.current = d.current || (d.projects[0] && d.projects[0].id) || '';
+  return d;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('저장 실패: 브라우저 저장공간을 확인해 주세요'); }
+}
+const byId = id => db.projects.find(p => p.id === id);
+const current = () => byId(db.current) || db.projects[0];
+const calc = p => {
+  const alts = D.alts(p, db.settings), alt = alts[p.alt || 0];
+  return { alts, alt, law: D.lawRows(p, alt), cost: D.costs(p, alt, db.settings), sch: D.schedule(p, alt) };
+};
+
+function create(addr) {
+  const p = D.newProject({ addr: addr || '', name: addr ? addr.split(' ').slice(-2).join(' ') + ' 신축' : '신축 검토' });
+  db.projects.unshift(p); db.current = p.id; save();
+  location.hash = `p-${p.id}-site`;
+  if (addr && vwKey()) lookup(p);
+}
+
+/* ---------- 브이월드 (JSONP) ---------- */
+// 인증키: 설정값 → 이 PC의 local/keys.js → 없음. 파일로 열면(file://) 등록 도메인을 기본으로
+// 토지이음 토지이용계획 열람: 필지고유번호(PNU)가 있으면 그 필지로 바로
+const eumUrl = p => p && /^\d{19}$/.test(p.pnu || '') ? `https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?pnu=${p.pnu}&mode=search&isNoScr=script&selGbn=umd` : 'https://www.eum.go.kr/';
+const vwKey = () => db.settings.vworldKey || (window.DLS_KEYS || {}).vworld || '';
+const vwDomain = () => db.settings.domain || (window.DLS_KEYS || {}).domain || (/^https?:/.test(location.origin) ? location.origin : 'https://youngmin55-del.github.io');
+function jsonp(url) {
+  return new Promise((ok, no) => {
+    const cb = 'vw' + Date.now() + Math.floor(Math.random() * 1000), s = document.createElement('script');
+    // 늦게 온 응답이 오류를 내지 않도록 콜백은 빈 함수로 남겨 둔다
+    const done = () => { clearTimeout(t); window[cb] = () => {}; s.remove(); };
+    const t = setTimeout(() => { done(); no(new Error('응답 없음')); }, 20000);
+    window[cb] = d => { done(); ok(d); };
+    s.onerror = () => { done(); no(new Error('연결 실패')); };
+    s.src = url + '&callback=' + cb;
+    document.head.appendChild(s);
+  });
+}
+async function lookup(p) {
+  const key = vwKey(), domain = vwDomain();
+  if (!key) { toast('설정에서 브이월드 인증키를 먼저 넣어주세요'); return; }
+  if (!p.addr) { toast('지번 주소를 입력해 주세요'); return; }
+  const q = o => Object.entries(Object.assign({ key, domain, format: 'json' }, o)).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const data = (layer, pt) => jsonp('https://api.vworld.kr/req/data?' + q({ service: 'data', request: 'GetFeature', data: layer, geomFilter: `POINT(${pt.x} ${pt.y})`, crs: 'EPSG:4326' }));
+  try {
+    toast('브이월드에서 조회 중…');
+    const g = await jsonp('https://api.vworld.kr/req/address?' + q({ service: 'address', request: 'getcoord', type: 'parcel', address: p.addr, crs: 'EPSG:4326' }));
+    const pt = g.response && g.response.result && g.response.result.point;
+    if (!pt) throw new Error((g.response && g.response.error && g.response.error.text) || '지번을 찾지 못했습니다');
+    const features = r => (r.response && r.response.result && r.response.result.featureCollection.features) || [];
+    const parcel = features(await data('LP_PA_CBND_BUBUN', pt))[0];
+    const ringOf = f => (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates[0][0] : f.geometry.coordinates[0]);
+    // 추가 필지: 지번만 적어도 주 필지 주소의 시·군·동을 붙여서 찾는다
+    const extra = [], missed = [];
+    if (parcel) {
+      const base = String(p.addr).replace(/\s*(산\s*)?\d[\d-]*\s*$/, '').trim();
+      const upto = String(p.addr).replace(/\S+(동|리|가)\s+(산\s*)?\d[\d-]*\s*$/, '').trim();
+      for (const raw of (Array.isArray(p.addrs) ? p.addrs : []).map(x => String(x || '').trim()).filter(x => /\d/.test(x))) {
+        const ad = /^(산\s*)?\d[\d-]*$/.test(raw) ? `${base} ${raw}` : /(시|군|구)\s/.test(raw) ? raw : `${upto} ${raw}`;
+        try {
+          const gg = await jsonp('https://api.vworld.kr/req/address?' + q({ service: 'address', request: 'getcoord', type: 'parcel', address: ad, crs: 'EPSG:4326' }));
+          const pp = gg.response && gg.response.result && gg.response.result.point;
+          const f = pp && features(await data('LP_PA_CBND_BUBUN', pp))[0];
+          if (f && f.properties.pnu !== parcel.properties.pnu && !extra.some(x => x.properties.pnu === f.properties.pnu)) extra.push(f); else if (!f) missed.push(raw);
+        } catch (e) { missed.push(raw); }
+      }
+    }
+    const lots = parcel ? [parcel, ...extra] : [];
+    let ring = null;
+    if (parcel) {
+      const loops = lots.length > 1 && D.parcels ? D.parcels.union(lots.map(ringOf)) : [ringOf(parcel)];
+      ring = loops[0];
+      const lat0 = ring[0][1] * Math.PI / 180, mx = 111320 * Math.cos(lat0), my = 110950;
+      const toL = c => [(c[0] - ring[0][0]) * mx, (c[1] - ring[0][1]) * my];
+      const local = ring.slice(0, -1).map(toL);
+      const minX = Math.min(...local.map(c => c[0])), minY = Math.min(...local.map(c => c[1]));
+      p.origin = { lon0: ring[0][0], lat0: ring[0][1], minX, minY };
+      p.polygon = local.map(c => [D.r1(c[0] - minX), D.r1(c[1] - minY)]);
+      // 필지별 경계(대지 안 필지선)와 면적 합
+      p.lotPolys = lots.map(f => ringOf(f).slice(0, -1).map(c => { const v = toL(c); return [D.r1(v[0] - minX), D.r1(v[1] - minY)]; }));
+      p.area = D.r1(p.lotPolys.reduce((t, pl) => { let a = 0; pl.forEach((c, i) => { const n = pl[(i + 1) % pl.length]; a += c[0] * n[1] - n[0] * c[1]; }); return t + Math.abs(a) / 2; }, 0));
+      p.width = D.r1(Math.max(...p.polygon.map(c => c[0]))); p.depth = D.r1(Math.max(...p.polygon.map(c => c[1])));
+      p.jiga = parcel.properties.jiga || '';
+      p.pnu = parcel.properties.pnu || '';
+      p.pnus = lots.map(f => f.properties.pnu);
+      p.lotNames = lots.map(f => f.properties.addr || f.properties.jibun || '');
+      if (loops.length > 1) toast('서로 붙어 있지 않은 필지가 있어 가장 큰 덩어리를 대지 형상으로 씁니다');
+      if (missed.length) toast('찾지 못한 지번: ' + missed.join(', '));
+      // 경계 안 최대 사각형 · 실제 접도 도로 · 이웃 필지
+      if (D.sitegeo) { toast('대지 형상 · 접도 도로 분석 중…'); await D.sitegeo.analyze(p, ring, q, jsonp); }
+    }
+    // 대지 형상(경계 접촉을 피하려 3% 줄임)으로 모든 레이어를 조회하고, 성공·해당없음·실패를 모두 기록
+    let geom = `POINT(${pt.x} ${pt.y})`;
+    if (ring) {
+      const cx = ring.reduce((t, c) => t + c[0], 0) / ring.length, cy = ring.reduce((t, c) => t + c[1], 0) / ring.length;
+      const small = ring.map(c => `${(cx + (c[0] - cx) * 0.97).toFixed(7)} ${(cy + (c[1] - cy) * 0.97).toFixed(7)}`);
+      if (small.length < 60) geom = `POLYGON((${small.join(',')}))`;
+    }
+    const result = {};
+    const one = async ([id]) => {
+      try {
+        const r = await jsonp('https://api.vworld.kr/req/data?' + q({ service: 'data', request: 'GetFeature', data: id, geomFilter: geom, crs: 'EPSG:4326', size: 100, geometry: 'false' }));
+        const st = r.response && r.response.status;
+        if (st === 'NOT_FOUND') result[id] = { status: 'none', names: [] };
+        else if (st === 'OK') result[id] = { status: 'hit', names: [...new Set(features(r).map(f => f.properties.uname || f.properties.dgm_nm || f.properties.name || '').filter(Boolean))] };
+        else result[id] = { status: 'fail', names: [] };
+      } catch (e) { result[id] = { status: 'fail', names: [] }; }
+    };
+    for (let i = 0; i < D.rules.LAYERS.length; i += 6) await Promise.all(D.rules.LAYERS.slice(i, i + 6).map(one));
+    p.layers = { date: new Date().toISOString().slice(0, 10), result };
+    const zn = ((result.LT_C_UQ111 || {}).names || []).map(n => n.replace(/\s/g, '')).filter(n => D.ZONES[n]);
+    if (zn.length) { p.zone = zn[0]; p.zoneSrc = zn.length === 1 ? 'vworld' : ''; }
+    const dist = (result.LT_C_UPISUQ161 || {});
+    if (dist.status === 'hit') p.district = dist.names.join(', ') || '지구단위계획구역';
+    // 토지이음과 같은 원자료(토지이용계획·토지대장·토지특성·건축물)
+    if (D.landinfo && p.pnu) { toast('토지이용계획 · 토지대장 받는 중…'); await D.landinfo.fetch(p, key, domain, jsonp); }
+    p.updated = new Date().toISOString(); save(); route();
+    toast(!parcel ? '지적 경계를 찾지 못했습니다' : p.areaSrc === '토지대장' ? '조회 완료 — 토지이용계획·토지대장 반영' : '조회 완료 — 면적은 지적도 기준 근사값이니 토지대장과 대조해 주세요');
+  } catch (e) { toast('브이월드 조회 실패: ' + e.message); }
+}
+
+/* ---------- 입력 ---------- */
+const inp = (p, k, label, type, extra) => `<label class="f">${label}<input class="fi" data-p="${k}" type="${type || 'text'}" ${type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} value="${h(p[k])}" ${extra || ''}></label>`;
+const sel = (p, k, label, opts) => `<label class="f">${label}<select class="fi" data-p="${k}">${opts.map(o => `<option ${p[k] === o ? 'selected' : ''}>${h(o)}</option>`).join('')}</select></label>`;
+const kpi = (l, v, u, s, m) => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v} <small>${u || ''}</small></div>${s ? `<div class="s">${s}</div>` : ''}${m != null ? `<div class="meter"><i style="width:${Math.min(100, m)}%"></i></div>` : ''}</div>`;
+const chip = (k, t) => `<span class="chip ${k}">${t || D.JUDGE[k]}</span>`;
+const tbl = (head, rows, numCols) => `<table class="stack"><thead><tr>${head.map((t, i) => `<th class="${(numCols || []).includes(i) ? 'n' : ''}">${t}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td data-l="${head[i]}" class="${(numCols || []).includes(i) ? 'n' : ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+
+/* ---------- 그림 ---------- */
+function planSvg(p, a, label) {
+  const s = a.env.s, rp = D.roadPolys ? D.roadPolys(p) : null, rd = rp ? [] : D.roads(p, s);
+  const site = D.sitePolygon(p, s), nb = p.fit && D.sitegeo ? D.sitegeo.shift(p, p.nbrPolys) : [];
+  // 보이는 범위: 대지 다각형 + 도로폭 여유 (실제 도로가 있으면 대지 주변 12m)
+  const sx = site.map(q => q[0]).concat([0, s.w]), sy = site.map(q => q[1]).concat([0, s.d]);
+  const pad = rp ? 6 : 0;
+  const x0 = Math.min(...sx) - (rp ? pad : (+p.roadW || 0)) - 2, x1 = Math.max(...sx) + (rp ? pad : (+p.roadE || 0)) + 2, y0 = Math.min(...sy) - (rp ? pad : (+p.roadS || 0)) - 2, y1 = Math.max(...sy) + (rp ? pad : (+p.roadN || 0)) + 2;
+  const fs = (x1 - x0) / 28;
+  const R = (r, st) => `<rect x="${r[0]}" y="${y0 + y1 - r[3]}" width="${r[2] - r[0]}" height="${r[3] - r[1]}" ${st}/>`;
+  const P = pts => pts.map(q => q[0] + ',' + (y0 + y1 - q[1])).join(' ');
+  const line = 'vector-effect="non-scaling-stroke"';
+  return `<svg viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치">
+  ${rd.map(r => R(r.rect, 'fill="#22314f"') + `<text x="${(r.rect[0] + r.rect[2]) / 2}" y="${y0 + y1 - (r.rect[1] + r.rect[3]) / 2}" font-size="${fs}" fill="#a9abc6" text-anchor="middle" dominant-baseline="middle" ${r.rect[3] - r.rect[1] > r.rect[2] - r.rect[0] ? `transform="rotate(90 ${(r.rect[0] + r.rect[2]) / 2} ${y0 + y1 - (r.rect[1] + r.rect[3]) / 2})"` : ''}>${r.label}</text>`).join('')}
+  <clipPath id="vb${a.i || 0}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0})">
+  ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="#2f4370" stroke-width="1" ${line}/>`).join('')}
+  ${(rp || []).map(n => `<polygon points="${P(n)}" fill="#22314f" stroke="#33466e" stroke-width="1" ${line}/>`).join('')}</g>
+  ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => `<text x="${v[0] - p.fit.x}" y="${y0 + y1 - (v[1] - p.fit.y)}" font-size="${fs}" fill="#cfd5ea" text-anchor="middle" dominant-baseline="middle" paint-order="stroke" stroke="#16243f" stroke-width="${fs / 4}">${{ S: '남', N: '북', E: '동', W: '서' }[k]}측 도로 ${p['road' + k]}m</text>`).join('') : ''}
+  <polygon points="${P(site)}" fill="rgba(255,255,255,.05)" stroke="#eef1f8" stroke-width="1.8" ${line}/>
+  ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="#eef1f8" stroke-opacity=".55" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('') : ''}
+  ${p.fit ? `<rect x="0" y="${y0 + y1 - s.d}" width="${s.w}" height="${s.d}" fill="none" stroke="#a9abc6" stroke-dasharray="2 3" stroke-opacity=".6" ${line}/>` : ''}
+  ${a.foot.map(r => R(r, `fill="rgba(133,206,209,.28)" stroke="#85ced1" stroke-width="2" ${line}`)).join('')}
+  ${a.floors.length > 1 ? a.floors[a.floors.length - 1].rects.map(r => R(r, `fill="none" stroke="#f2c46b" stroke-dasharray="5 4" ${line}`)).join('') : ''}
+  ${a.parking.stalls.map(r => R(r, `fill="rgba(240,107,152,.35)" stroke="#f06b98" ${line}`)).join('')}
+  <text x="${x1 - fs}" y="${y0 + fs * 1.4}" font-size="${fs * 1.2}" fill="#85ced1" text-anchor="end">N ↑</text></svg>`;
+}
+function sunSvg(p, a) {
+  const s = a.env.s, N = +p.roadN || 0, H = Math.max(14, a.height + 3), apply = D.sunOn(p);
+  const x0 = -2, x1 = s.d + N + 3, y1 = H + 2;
+  const Y = z => y1 - z, fs = Math.max(x1 - x0, y1) / 34, line = 'vector-effect="non-scaling-stroke"';
+  const poly = D.sunProfile(p, H).map(v => `${s.d + N - v[1]},${y1 - v[0]}`).join(' ');
+  const bound = s.d + N;
+  const floors = a.floors.map(f => {
+    const lo = Math.min(...f.rects.map(r => r[1])), hi = Math.max(...f.rects.map(r => r[3]));
+    return `<rect x="${lo}" y="${Y(f.z1)}" width="${hi - lo}" height="${f.z1 - f.z0}" fill="rgba(133,206,209,.25)" stroke="#85ced1" ${line}/><text x="${(lo + hi) / 2}" y="${Y((f.z0 + f.z1) / 2)}" font-size="${fs}" fill="#eef1f8" text-anchor="middle" dominant-baseline="middle">${f.f}F</text>`;
+  }).join('');
+  return `<svg viewBox="${x0} 0 ${x1 - x0} ${y1 + 2.5}" role="img" aria-label="정북 일조 단면 (왼쪽 남, 오른쪽 북)">
+  <line x1="${x0}" y1="${Y(0)}" x2="${x1}" y2="${Y(0)}" stroke="#2f4370" stroke-width="2" ${line}/>
+  <line x1="${bound}" y1="${Y(H)}" x2="${bound}" y2="${Y(0)}" stroke="#e9568a" stroke-dasharray="5 5" ${line}/>
+  <text x="${bound - fs / 2}" y="${fs * 1.2}" font-size="${fs}" fill="#e9568a" text-anchor="end">${N ? '도로 반대편 경계' : '정북 인접대지경계'}</text>
+  ${apply ? `<polyline points="${poly}" fill="none" stroke="#f2c46b" stroke-width="2" ${line}/>` : ''}
+  ${floors}
+  <text x="0" y="${Y(0) + fs * 1.4}" font-size="${fs}" fill="#a9abc6">남</text><text x="${s.d}" y="${Y(0) + fs * 1.4}" font-size="${fs}" fill="#a9abc6" text-anchor="end">북</text></svg>`;
+}
+function massSvg(alts) {
+  // 등각투상
+  const c = Math.cos(Math.PI / 6), s2 = .5;
+  const iso = (x, y, z) => [(x - y) * c, -(x + y) * s2 - z];
+  const S = alts[0].env.s, gap = Math.max(S.w, S.d) * 1.35;
+  let body = '', all = [];
+  const poly = (pts, op) => { all.push(...pts); body += `<polygon points="${pts.map(q => q.join(',')).join(' ')}" fill="#85ced1" fill-opacity="${op}" stroke="#85ced1" vector-effect="non-scaling-stroke"/>`; };
+  alts.forEach((a, i) => {
+    const ox = i * gap * .75, oy = -i * gap * .75;
+    const P = (x, y, z) => iso(x + ox, y + oy, z);
+    poly([P(0, 0, 0), P(S.w, 0, 0), P(S.w, S.d, 0), P(0, S.d, 0)], .07);
+    a.floors.forEach(f => [...f.rects].sort((m, n) => (n[0] + n[1]) - (m[0] + m[1])).forEach(r => {
+      const [x0, y0, x1, y1] = r;
+      poly([P(x0, y0, f.z0), P(x1, y0, f.z0), P(x1, y0, f.z1), P(x0, y0, f.z1)], .35);
+      poly([P(x0, y0, f.z0), P(x0, y1, f.z0), P(x0, y1, f.z1), P(x0, y0, f.z1)], .22);
+      poly([P(x0, y0, f.z1), P(x1, y0, f.z1), P(x1, y1, f.z1), P(x0, y1, f.z1)], .55);
+    }));
+    const t = P(0, 0, 0); all.push([t[0], t[1] + 4]);
+    body += `<text x="${t[0]}" y="${t[1] + 3}" font-size="2.4" fill="#eef1f8" text-anchor="middle" font-weight="700">${'ABC'[i]}안</text>`;
+  });
+  const xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+  const x0 = Math.min(...xs) - 2, y0 = Math.min(...ys) - 2;
+  return `<svg viewBox="${x0} ${y0} ${Math.max(...xs) - x0 + 2} ${Math.max(...ys) - y0 + 2}" role="img" aria-label="대안 3안 매스">${body}</svg>`;
+}
+
+/* ---------- 단계별 화면 ---------- */
+const lawTable = c => tbl(['구분', '조항', '항목', '기준 · 계획', '판정'], c.law.map(r => [h(r[0]), h(r[1]), `<b>${h(r[2])}</b>`, h(r[3]), chip(r[4])]));
+const counts = c => ['ok', 'chk', 'no'].map(k => { const n = c.law.filter(r => r[4] === k).length; return n ? chip(k, D.JUDGE[k] + ' ' + n) : ''; }).join('');
+const floorTable = c => tbl(['층', '용도', '바닥면적(㎡)', '높이(m)'], [...c.alt.floors].reverse().map(f => [`<b>${f.f}F</b>`, h(f.use), num(f.area, 1), num(f.z1, 1)]).concat([['<b>합계</b>', '', `<b>${num(c.alt.gfa, 1)}</b>`, '']]), [2, 3]);
+const scaleKpis = (p, c) => { const a = c.alt; return `<div class="grid g4" style="margin-bottom:14px">${kpi('대지면적', num(p.area, 1), '㎡', num(p.area / D.PY, 1) + '평')}${kpi('건축면적', num(a.ba, 1), '㎡')}${kpi('건폐율', a.bcr, '% / ' + a.maxBcr, '', a.bcr / a.maxBcr * 100)}${kpi('용적률', a.far, '% / ' + a.maxFar, '', a.far / a.maxFar * 100)}</div>`; };
+const altCompare = c => tbl(['대안', '건폐율', '용적률', '연면적(㎡)', '층수', '주차(가능/필요)', '공사비(만원)'], c.alts.map(a => [`<b>${a.name}</b>`, a.bcr + '%', a.far + '%', num(a.gfa, 1), a.floors.length + '층', `${a.parking.cap} / ${a.parking.need}`, num(D.costs(current(), a, db.settings).items[0][2])]), [1, 2, 3, 4, 5, 6]);
+const costTable = c => tbl(['항목', '산정 기준', '금액(만원)'], c.cost.items.map(r => [`<b>${r[0]}</b>`, h(r[1]), num(r[2])]).concat([['<b>합계</b>', '', `<b>${num(c.cost.total)}</b>`]]), [2]);
+const gantt = c => `<div class="gantt">${c.sch.rows.map(r => `<div class="r"><span>${r.label}<br><small>${r.from}~${r.to}</small></span><div class="t"><i class="${r.key === 'build' ? 'p' : ''}" style="left:${r.start / c.sch.total * 100}%;width:${r.len / c.sch.total * 100}%"></i></div></div>`).join('')}</div>`;
+const siteInfo = p => tbl(['항목', '내용'], [['소재지', h(p.addr) || '—'], ['지목', h(p.jimok)], ['대지면적', `${num(p.area, 1)}㎡ (${num(p.area / D.PY, 1)}평)`], ['용도지역', h(p.zone)], ['지구·구역', h(p.district) || '확인 필요'], ['접도', [['남', p.roadS], ['북', p.roadN], ['동', p.roadE], ['서', p.roadW]].filter(r => +r[1]).map(r => `${r[0]}측 ${r[1]}m`).join(', ') || '없음'], ['개별공시지가', p.jiga ? num(p.jiga) + '원/㎡' : '—']]);
+
+const estCard = (p, c) => {
+  const e = D.estimate(p, c.cost.items[1][2]), v = p.est || {};
+  return `<div class="card noprint" style="margin-top:14px"><div class="ttl"><h3>설계 견적서</h3><div class="row"><button class="btn" data-x="estx">엑셀</button><button class="btn g" data-x="esth">한글(.hwpx)</button></div></div>
+  <div class="two"><label class="f">용역명<input class="fi" data-e="title" value="${h(v.title || '')}" placeholder="${h(e.title)}"></label><label class="f">건축주(귀하)<input class="fi" data-e="client" value="${h(v.client || '')}"></label></div>
+  <div class="two">${e.items.map((it, i) => `<label class="f">${it[1]} (원)<input class="fi" type="number" inputmode="numeric" min="0" data-a="${i}" value="${h((v.amounts || [])[i])}" placeholder="${num(it[2])}"></label>`).join('')}</div>
+  <p style="margin:14px 0 0">공급가액 ${num(e.supply)}원 + 부가세 ${num(e.vat)}원 → 견적금액 <b>₩${num(e.quote)}</b> <small style="color:var(--sub)">(10만원 미만 절사)</small></p></div>`;
+};
+
+const bdOf = (p, c) => D.company.breakdown(p.bdTotal > 0 ? +p.bdTotal : c.cost.items[0][2] * 10, p.bdRatios);
+const bdCard = (p, c) => {
+  const b = bdOf(p, c);
+  return `<div class="card noprint" style="margin-top:14px"><div class="ttl"><h3>공종별 공사비</h3><button class="btn" data-x="bdx">엑셀(수식 포함)</button></div>
+  <label class="f" style="max-width:320px">총 공사 금액 (천원, 부가세 포함)<input class="fi" type="number" min="0" inputmode="numeric" data-p="bdTotal" value="${p.bdTotal || ''}" placeholder="${b.total}"></label>
+  <p class="sample" style="margin:8px 0">비워 두면 개략공사비를 씁니다. 구성비를 고치면 총액에 맞춰 다시 나눕니다.</p>
+  ${tbl(['공종', '구성비(%)', '직접공사비(천원)', '㎡당(천원)'], b.items.map((x, i) => [`<b>${x.name}</b>`, `<input class="fi ratio" type="number" step="0.01" min="0" data-r="${i}" aria-label="${x.name} 구성비" value="${x.ratio}">`, num(x.amount), c.alt.gfa ? num(x.amount / c.alt.gfa, 1) : '-']).concat([['직접공사비 소계', num(b.ratioSum, 2), num(b.direct), ''], ['제경비 (30%)', '', num(b.over), ''], ['부가가치세', '', num(b.vat), ''], ['<b>총 공사 금액</b>', '', `<b>${num(b.total)}</b>`, c.alt.gfa ? num(b.total / c.alt.gfa, 1) : '-']]), [2, 3])}</div>`;
+};
+
+const PLAN_FIELDS = [['bcr', '건폐율 상한(%)'], ['far', '용적률 상한(%)'], ['height', '최고높이(m)'], ['floors', '최고층수'], ['front', '건축한계선·후퇴(m)'], ['side', '인접대지 이격(m)'], ['allow', '허용·권장 용도'], ['ban', '불허 용도'], ['memo', '주차·색채·형태 등 기타 지침'], ['source', '근거 (고시번호·결정도서명·열람일)']];
+const planCard = p => {
+  const pl = p.plan || {};
+  return `<div class="card" style="margin-top:14px"><div class="ttl"><h3>지구단위계획 · 도시계획 지침</h3><div class="row"><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음에서 결정도서 열람</a></div></div>
+  <p class="sample" style="margin:0 0 6px">지침은 구역마다 다른 PDF 고시 문서라 자동 판독하지 않습니다. 확인한 값을 넣으면 규모검토·법규표·보고서에 반영됩니다.</p>
+  ${inp(p, 'district', '구역명 (지구단위계획구역 등)')}<div class="two">${PLAN_FIELDS.map(([k, l]) => `<label class="f">${l}<input class="fi" data-pl="${k}" value="${h(pl[k])}"></label>`).join('')}</div></div>`;
+};
+function coverage(p, c) {
+  const pl = p.plan || {}, L = p.layers;
+  const lay = L ? Object.entries(L.result) : [];
+  const hit = lay.filter(([, v]) => v.status === 'hit'), fail = lay.filter(([, v]) => v.status === 'fail');
+  const nameOf = id => (D.rules.LAYERS.find(x => x[0] === id) || [id, id])[1];
+  const items = [
+    ['법령·조례 원문', '조례 3 · 법령 14, 별표 포함 (법령 메뉴에서 열람)', 'ok'],
+    ['부산 조례 수치', '건폐율·용적률·일조·조경·공지·주차 원문 대조', 'ok'],
+    ['지적 경계', p.polygon ? '브이월드 조회값' : '미조회 — 입력한 가로·세로로 계산', p.polygon ? 'ok' : 'chk'],
+    ['용도지역·지구·구역', L ? `${lay.length}개 레이어 조회 (${L.date}) · 해당 ${hit.length} · 실패 ${fail.length}` : '미조회 — 설정에 브이월드 키를 넣고 대지정보에서 조회', L && !fail.length ? 'ok' : 'no'],
+    ['지구단위계획 지침', pl.source ? pl.source : p.district ? '구역은 있으나 지침 미입력' : '해당 여부 미확인', pl.source ? 'ok' : 'no'],
+    ['토지이용계획확인서', p.eumChecked ? '열람 확인함' : '토지이음 열람 후 체크', p.eumChecked ? 'ok' : 'no'],
+    ['가로구역 높이·심의 고시', '자동 조회 대상 아님 — 구청 확인', 'chk'],
+    ['건축물대장·현장 고저차', '자동 조회 대상 아님', 'chk']
+  ];
+  const open = items.filter(x => x[2] !== 'ok').length;
+  return `<div class="note ${open ? 'w' : ''}" style="margin-bottom:14px">${open ? `<b>미확인 ${open}건</b> — 아래가 모두 확인되기 전에는 검토가 끝난 것이 아닙니다.` : '자료 조회 항목을 모두 확인했습니다.'}</div>
+  <div class="card"><div class="ttl"><h3>자료 조회 현황</h3><button class="btn g" data-act="lookup">브이월드 조회</button></div>
+  ${tbl(['자료', '상태', '확인'], items.map(x => [`<b>${x[0]}</b>`, h(x[1]), chip(x[2], x[2] === 'ok' ? '확인' : x[2] === 'no' ? '미확인' : '직접 확인')]))}
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" data-chk="eumChecked" ${p.eumChecked ? 'checked' : ''}> 토지이용계획확인서를 열람해 위 내용과 대조했습니다</label>
+  ${L ? `<h4 style="margin:14px 0 6px">조회된 지역·지구 (${hit.length})</h4>${hit.length ? tbl(['구분', '내용'], hit.map(([id, v]) => [h(nameOf(id)), h(v.names.join(', ') || '해당')])) : '<p>조회된 항목이 없습니다.</p>'}
+  ${fail.length ? `<p style="color:var(--warn)">조회 실패: ${fail.map(([id]) => h(nameOf(id))).join(', ')}</p>` : ''}
+  <details><summary>해당 없음 ${lay.length - hit.length - fail.length}개 레이어</summary><p style="color:var(--sub);font-size:13px">${lay.filter(([, v]) => v.status === 'none').map(([id]) => h(nameOf(id))).join(' · ')}</p></details>` : ''}</div>`;
+}
+let lawLoading = null;
+function loadLaw() {
+  if (window.DLS_LAW) return Promise.resolve(window.DLS_LAW);
+  return lawLoading || (lawLoading = new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = 'js/lawdata.js';
+    s.onload = () => ok(window.DLS_LAW); s.onerror = () => { lawLoading = null; no(new Error('법령 원문 파일을 읽지 못했습니다')); };
+    document.head.appendChild(s);
+  }));
+}
+const zoneByl = zone => zone.replace(/지역$/, '');
+async function zoneRender() {
+  const box = $('#zonebox'), p = current();
+  if (!box || !p) return;
+  try {
+    const L = await loadLaw();
+    const find = n => L.docs.find(d => d.name === n);
+    const pick = d => (d.tables || []).filter(t => t.title.replace(/\s/g, '').includes(zoneByl(p.zone) + '지역') && /건축할수/.test(t.title.replace(/\s/g, '')));
+    const list = [...pick(find('부산광역시도시계획조례')), ...pick(find('국토의계획및이용에관한법률시행령'))];
+    if (box.isConnected) box.innerHTML = `<h3 style="font-size:17px;margin-bottom:8px">${h(p.zone)} 허용·불허 건축물 원문</h3>${list.map(t => `<details><summary>${h(t.title)}</summary><pre class="law">${h(t.text)}</pre></details>`).join('') || '<p>별표를 찾지 못했습니다. 법령 메뉴에서 확인해 주세요.</p>'}`;
+  } catch (e) { if (box.isConnected) box.innerHTML = `<p>${h(e.message)}</p>`; }
+}
+let libDoc = '', libQ = '';
+async function libRender() {
+  const box = $('#libbox');
+  if (!box) return;
+  try {
+    const L = await loadLaw();
+    const d = L.docs.find(x => x.name === libDoc) || L.docs[0];
+    libDoc = d.name;
+    const arts = d.text.split(/\n(?= ?제\d+조(?:의\d+)?\()/);
+    const q = libQ.trim();
+    let body;
+    if (q) {
+      const found = [];
+      L.docs.forEach(doc => {
+        doc.text.split(/\n(?= ?제\d+조(?:의\d+)?\()/).forEach(t => { if (t.includes(q)) found.push([doc.name, t.trim().split('\n')[0].slice(0, 60), t]); });
+        (doc.tables || []).forEach(t => { if (t.text.includes(q)) found.push([doc.name, t.title, t.text]); });
+      });
+      body = `<p class="sample" style="margin:0 0 8px">전체 문서에서 ${found.length}건${found.length > 60 ? ' (앞 60건 표시, 검색어를 좁혀 주세요)' : ''}</p>${found.slice(0, 60).map(x => `<details><summary><b>${h(x[0])}</b> ${h(x[1])}</summary><pre class="law">${h(x[2])}</pre></details>`).join('')}`;
+    } else body = `<p class="sample" style="margin:0 0 8px">${h(d.version)} ${d.note ? ' · ' + h(d.note) : ''} · <a style="color:var(--acc)" target="_blank" rel="noopener" href="${h(d.url)}">국가법령정보센터 원문</a></p>
+      ${(d.tables || []).map(t => `<details><summary>${h(t.title)}</summary><pre class="law">${h(t.text || '표를 글자로 읽지 못했습니다. 원문 파일을 확인해 주세요.')}</pre><a style="color:var(--acc)" target="_blank" rel="noopener" href="${h(t.url)}">별표 파일</a></details>`).join('')}
+      <details><summary>조문 전체 (${arts.length})</summary><pre class="law">${h(d.text)}</pre></details>`;
+    box.innerHTML = `<p style="margin:0 0 8px">수집일 ${h(L.fetched)} · 문서 ${L.docs.length}건${L.failed.length ? ` · <span style="color:var(--warn)">수집 실패 ${h(L.failed.join(', '))}</span>` : ''}</p>
+      <div class="two"><label class="f">문서<select class="fi" id="libdoc">${L.docs.map(x => `<option ${x.name === d.name ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select></label>
+      <label class="f">전체 검색 (입력 후 Enter)<input class="fi" id="libq" value="${h(libQ)}" placeholder="예: 일조, 다가구, 주차"></label></div><div style="margin-top:12px">${body}</div>`;
+  } catch (e) { box.innerHTML = `<p>${h(e.message)}</p>`; }
+}
+
+const S = {
+  site: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>대지 · 도로</h3><div class="row"><button class="btn g" data-act="lookup">브이월드 조회</button><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음 열기</a></div></div><div class="fig">${planSvg(p, c.alt, '대지')}</div>
+   <p class="sample" style="margin:10px 0 0">${p.polygon ? (p.fit ? `지적 경계를 실측 그대로 표시합니다. 점선은 경계 안에 들어가는 가장 큰 사각형(${p.fit.w}×${p.fit.d}m)이고 건물은 그 안에 배치합니다. 건폐율·용적률은 대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로는 주변 지적도(지목 도로)에서 폭을 재서 넣었습니다.' : ''}` : '브이월드 지적 경계를 면적에 맞춰 표시합니다. 규모 계산은 외접 사각형 기준입니다.') : '가로·세로로 만든 사각형 대지입니다.'}</p></div>
+   <div class="card"><div class="ttl"><h3>대지 조건</h3><span class="chip">입력하면 바로 반영</span></div>
+   ${inp(p, 'name', '프로젝트명')}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
+   <div class="two">${inp(p, 'area', '대지면적(㎡)', 'number')}${inp(p, 'jimok', '지목')}</div>
+   ${sel(p, 'zone', '용도지역', Object.keys(D.ZONES))}${inp(p, 'district', '지구·구역 (지구단위계획 등)')}
+   <div class="two">${inp(p, 'width', '대지 가로(동서, m)', 'number')}${inp(p, 'depth', '대지 세로(남북, m)', 'number')}</div>
+   <div class="two">${inp(p, 'roadS', '남측 도로폭(m)', 'number')}${inp(p, 'roadN', '북측 도로폭(m)', 'number')}</div>
+   <div class="two">${inp(p, 'roadE', '동측 도로폭(m)', 'number')}${inp(p, 'roadW', '서측 도로폭(m)', 'number')}</div></div></div>`,
+  law: (p, c) => `${coverage(p, c)}${planCard(p)}
+   <div class="card" style="margin-top:14px"><div class="ttl"><h3>법규검토표 (${c.alt.name})</h3><div class="row">${counts(c)}</div></div><p class="sample" style="margin:0 0 8px">건폐율·용적률: ${D.ZONE_SRC}. 해석이 필요한 항목은 확인 필요로 남깁니다. 최종 판단은 건축사 검토.</p>${lawTable(c)}</div>
+   <div class="card" style="margin-top:14px" id="zonebox"><h3 style="font-size:17px">${h(p.zone)} 허용 건축물 원문 불러오는 중…</h3></div>`,
+  scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}${inp(p, 'maxFloors', '최대 층수', 'number')}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
+   ${scaleKpis(p, c)}<div class="card"><div class="ttl"><h3>층별 면적 · ${c.alt.name}</h3><span class="chip">연면적 ${num(c.alt.gfa, 1)}㎡ · 지상 ${c.alt.floors.length}층</span></div>${c.alt.floors.length ? floorTable(c) : '<p>이 조건으로는 층이 나오지 않습니다. 대지 크기와 이격거리를 확인해 주세요.</p>'}</div>`,
+  sun: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>정북방향 일조사선 단면</h3>${D.sunApplies(p.zone) ? chip('ok', '사선 반영') : chip('', '적용 제외')}</div><div class="fig" style="min-height:320px">${sunSvg(p, c.alt)}</div></div>
+   <div class="card"><h3 style="font-size:17px;margin-bottom:10px">스케치업으로 보내기</h3><p style="color:var(--sub);margin:0 0 14px">대지·사선 범위·선택안 볼륨을 루비 스크립트로 받습니다. 스케치업 루비 콘솔에서 <b>load "파일경로"</b> 로 불러옵니다.</p>
+   <div class="row"><button class="btn" data-x="rbsun">스케치업 파일 (.skp)</button><button class="btn g" data-act="print">단면 포함 PDF</button></div>
+   <div style="margin-top:16px"><label class="f">일조 기준<select class="fi" data-p="sunRule"><option value="busan" ${p.sunRule !== 'relaxed' ? 'selected' : ''}>부산 건축조례 현행 (10m 초과 1/2)</option><option value="relaxed" ${p.sunRule === 'relaxed' ? 'selected' : ''}>법 개정 완화 (10~17m 5m) — 조례 개정 확인 후</option></select></label>
+   <label class="f">정북 인접대지<select class="fi" data-p="sunSkip"><option value="">일조 적용</option><option value="1" ${p.sunSkip ? 'selected' : ''}>예외 (비주거 용도지역 인접 등) — 근거 확인</option></select></label>
+   <div style="margin-top:12px">${tbl(['높이', '정북 이격'], [['10m 이하', '1.5m 이상'], ...(p.sunRule === 'relaxed' ? [['10m 초과 17m 이하', '5m 이상'], ['17m 초과', '해당 높이의 1/2 이상']] : [['10m 초과', '해당 높이의 1/2 이상']]), ['계획 최고 높이', `${c.alt.height}m (${c.alt.floors.length}층)`]])}</div></div></div>`,
+  plan: (p, c) => `<div class="grid g3">${c.alts.map((a, i) => `<button class="card alt ${i === (p.alt || 0) ? 'on' : ''}" data-alt="${i}" aria-pressed="${i === (p.alt || 0)}"><div class="ttl"><h3>${a.name}</h3><span class="chip">건폐 ${a.bcr}%</span></div><div class="fig">${planSvg(p, a)}</div><p style="color:var(--sub);font-size:13.5px;margin:10px 0 0">${a.desc}</p></button>`).join('')}</div>
+   <p class="sample" style="margin:12px 0">카드를 누르면 그 안이 법규·규모·사업비·보고서에 반영됩니다. 주차 대수는 개략 배치라 동선 검토가 필요합니다.</p>
+   <div class="card">${altCompare(c)}</div>
+   <div class="row" style="margin-top:14px"><button class="btn" data-x="dxf">지스타캐드 배치도 (DXF)</button><button class="btn g" data-x="xlsx">비교표 엑셀</button></div>`,
+  sketch: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>SITE 모델링</h3></div>${[['대지·도로', '대지 경계와 접도 도로를 면으로 생성', 'ok', '포함'], ['지적 경계', p.polygon ? '브이월드 지적 형상 반영' : '브이월드 조회 전에는 사각형 대지', p.polygon ? 'ok' : 'chk', p.polygon ? '포함' : '조회 필요'], ['지형(고저차)', '아래 주변 대지 모델에서 등고선 간격·계단식/면 선택', 'ok', '자동'], ['주변 건물', '아래 주변 대지 모델 (지상층수 × 3.3m)', 'ok', '자동']].map(r => `<div class="pj" style="cursor:default"><b>${r[0]}</b><span class="chip ${r[2]}">${r[3]}</span><small>${r[1]}</small></div>`).join('')}</div>
+   <div class="card"><div class="ttl"><h3>Mass 대안</h3><span class="chip">일조사선 · 배치 · 규모 반영</span></div><div class="fig" style="min-height:260px">${massSvg(c.alts)}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="rb">SITE + Mass 3안 (.skp)</button></div><p class="sample" style="margin:12px 0 0">스케치업 2018: 윈도우 › Ruby 콘솔 › load "C:/…/파일명.rb"</p></div></div>${D.site3d ? D.site3d.card(p) : ''}`,
+  check: (p, c) => `<div class="card" id="kbbox" style="margin-bottom:14px"><h3 style="font-size:17px">한국건축규정 체크리스트 불러오는 중…</h3></div><div class="card"><div class="ttl"><h3>법규검토서 (회사 양식)</h3><div class="row"><button class="btn" data-x="rvx">엑셀</button><button class="btn g" data-x="rvh">한글(.hwpx)</button></div></div><p style="color:var(--sub);margin:-4px 0 12px;font-size:13.5px">적용사항은 계획에 맞춰 자동으로 채워집니다. 칸을 고치면 고친 내용이 출력됩니다. 조항·기준은 접수 전에 현행 법령과 대조해 주세요.</p>
+   ${D.company.review(p, c.alt).map(([title, items]) => `<h4 style="margin:18px 0 6px">${title}</h4><table class="stack rv"><thead><tr>${D.company.HEAD.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${items.map(it => `<tr><td data-l="항목"><b>${h(it.item)}</b></td><td data-l="법규">${h(it.law)}</td><td data-l="내용">${h(it.text)}</td><td data-l="적용"><textarea class="fi" rows="2" data-rv="${it.key}" aria-label="${h(it.item)} 적용사항" placeholder="${h(it.auto)}">${h(it.value)}</textarea></td></tr>`).join('')}</tbody></table>`).join('')}</div>`,
+  cost: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>전체 사업비</h3><span class="chip chk">토지비 제외 · 단가는 설정에서</span></div>${costTable(c)}</div>
+   <div class="card"><div class="ttl"><h3>전체 일정</h3><span class="chip">약 ${c.sch.total}개월</span></div>${gantt(c)}
+   <label class="f">착수 월<input class="fi" type="month" data-p="start" value="${h(p.start)}"></label>
+   <div class="grid g3">${D.PHASES.map(([k, l]) => `<label class="f">${l}(개월)<input class="fi" type="number" step="0.5" min="0" data-m="${k}" value="${p.months[k] || ''}" placeholder="${k === 'build' ? '자동' : ''}"></label>`).join('')}</div></div></div>${bdCard(p, c)}${estCard(p, c)}`,
+  report: (p, c) => `<div class="card noprint" style="margin-bottom:14px"><div class="ttl" style="margin:0"><h3>건축주 미팅용 보고서</h3><div class="row"><button class="btn" data-act="print">PDF (인쇄)</button><button class="btn g" data-x="hwpx">한글(.hwpx)</button><button class="btn g" data-x="xlsx">엑셀</button></div></div></div>
+   <div class="report">${reportPages(p, c)}</div>`
+};
+function reportPages(p, c) {
+  const pages = [
+    ['대지분석 및 현황', `<div class="grid g2">${siteInfo(p)}<div class="fig">${planSvg(p, c.alt)}</div></div>`],
+    ['규모 검토', `${scaleKpis(p, c)}${floorTable(c)}`],
+    ['매스 계획 과정', `<div class="fig wide">${D.diagram.process(p, c.alt)}</div><p class="sample" style="margin:12px 0 0">대지 → 건폐율·이격거리 → 일조사선 → 용적률을 차례로 적용한 결과입니다.</p>`],
+    ['조닝 및 동선', `<div class="fig tall">${D.diagram.zoning(p, c.alt)}</div>`],
+    ['배치 대안', `<div class="grid g3">${c.alts.map(a => `<div><b>${a.name}</b><div class="fig" style="min-height:200px">${planSvg(p, a)}</div></div>`).join('')}</div>${altCompare(c)}`],
+    ['Mass · 일조 단면', `<div class="grid g2"><div class="fig">${massSvg(c.alts)}</div><div class="fig">${sunSvg(p, c.alt)}</div></div>`],
+    ['법규 검토', lawTable(c)],
+    ['개략 공사비 · 전체 사업비', `${costTable(c)}<p class="sample" style="margin:8px 0 0">개략 추정치이며 토지비·금융비용·부가세는 포함하지 않았습니다.</p>`],
+    [`전체 일정 (약 ${c.sch.total}개월)`, gantt(c)]
+  ];
+  const head = (n, t) => `<header class="ph"><span>ARCHITECTURAL PLAN</span><b>${String(n).padStart(2, '0')}</b><h3>${t}</h3></header>`;
+  const foot = `<footer class="pf"><span>${h(p.name)}</span><span>${h(db.settings.office)}</span></footer>`;
+  return `<section class="card cover"><small>${h(db.settings.office)}</small><h2>${h(p.name)}</h2><p>${h(p.addr)}</p><p>기획설계 검토 보고서 · ${new Date().toLocaleDateString('ko-KR')}<br>건축사 ${h(db.settings.architect)}</p></section>
+  <section class="card"><header class="ph"><h3>CONTENTS</h3></header><ol class="toc">${pages.map(x => `<li>${x[0]}</li>`).join('')}</ol>${foot}</section>
+  ${pages.map(([t, body], i) => `<section class="card">${head(i + 1, t)}${body}${foot}</section>`).join('')}`;
+}
+
+/* ---------- 메뉴 화면 ---------- */
+const pjList = list => list.map(p => {
+  const done = p.visited.length;
+  return `<div class="pjw"><a class="pj" href="#p-${p.id}-site"><b>${h(p.name)}</b><span class="chip ${done === 9 ? 'ok' : ''}">${done === 9 ? '검토 완료' : done + '/9 단계'}</span><small>${h(p.addr) || '주소 미입력'} · ${h(p.zone)} · ${p.updated.slice(5, 10).replace('-', '.')}</small><div class="prog">${STEPS.map(([k]) => `<i class="${p.visited.includes(k) ? 'd' : ''}"></i>`).join('')}</div></a><button class="del" data-del="${p.id}" aria-label="${h(p.name)} 삭제">삭제</button></div>`;
+}).join('') || '<p style="color:var(--sub);margin:6px 0">아직 검토한 대지가 없습니다. 지번을 넣고 새 검토를 시작해 주세요.</p>';
+
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let calMonth = today().slice(0, 7);
+const EVENTS = [['reg', '등록'], ['submit', '제출'], ['judge', '심사']];
+function calendar() {
+  const [y, m] = calMonth.split('-').map(Number), first = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate();
+  const cells = Array.from({ length: Math.ceil((first + days) / 7) * 7 }, (_, i) => {
+    const d = i - first + 1;
+    if (d < 1 || d > days) return '<div class="d off"></div>';
+    const key = `${calMonth}-${String(d).padStart(2, '0')}`;
+    const ev = db.comps.flatMap(c => EVENTS.filter(([k]) => c[k] === key).map(([k, l]) => `<span class="ev ${k}" title="${h(c.name)}">${l} ${h(c.name)}</span>`)).join('');
+    return `<div class="d ${key === today() ? 'now' : ''}"><i>${d}</i>${ev}</div>`;
+  }).join('');
+  return `<div class="cal">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(w => `<div class="w">${w}</div>`).join('')}${cells}</div>`;
+}
+function compList() {
+  const t = today(), key = c => { const n = D.company.dday(c.submit, t); return n == null ? 1e6 : n < 0 ? 1e5 - n : n; };
+  return [...db.comps].sort((a, b) => key(a) - key(b));
+}
+
+const PAGES = {
+  lib: () => `<div class="h"><div><h1>법령 · 조례 원문</h1><p>별표 포함. 새로 받으려면 PC에서 python -I tools/update_law.py</p></div></div><div class="card" id="libbox">불러오는 중…</div>`,
+  comp: () => `<div class="h noprint"><div><h1>설계공모</h1><p>일정과 통합 체크리스트</p></div><div class="row"><button class="btn g" data-x="compx">현황 엑셀</button><button class="btn g" data-act="print">일정표 PDF</button></div></div>
+   <div class="card"><div class="ttl"><h3>설계 공모 스케쥴 · ${calMonth.replace('-', '년 ')}월</h3><div class="row noprint"><button class="btn g" data-month="-1" aria-label="이전 달">‹</button><button class="btn g" data-month="0">오늘</button><button class="btn g" data-month="1" aria-label="다음 달">›</button></div></div>${calendar()}</div>
+   <div class="card noprint" style="margin-top:14px"><div class="ttl"><h3>공모 목록</h3><span class="chip">${db.comps.length}건</span></div>
+   ${compList().map(c => { const n = D.company.dday(c.submit, today()); return `<div class="pjw"><div class="pj" style="cursor:default"><b>${h(c.name)}</b><span class="chip ${n == null || n < 0 ? '' : n <= 14 ? 'no' : 'ok'}">${n == null ? '일정 미정' : n < 0 ? '마감' : 'D-' + n}</span><small>${[c.region, c.use, c.fee && '설계비 ' + c.fee, c.submit && '제출 ' + c.submit, c.report && '보고서 ' + c.report].filter(Boolean).map(h).join(' · ')}</small></div><button class="del" data-ck="${c.id}">체크리스트</button><button class="del" data-delc="${c.id}" aria-label="${h(c.name)} 삭제">삭제</button></div>`; }).join('') || '<p style="color:var(--sub)">아직 등록한 공모가 없습니다. 아래에 엑셀 현황표를 붙여넣어 주세요.</p>'}
+   <label class="f">엑셀에서 복사해 붙여넣기 (지역 · 공모명 · 주용도 · 등록일 · 제출일 · 심사일 · 설계비 · 도판 · 보고서 · 비고)<textarea class="fi" id="paste" rows="4"></textarea></label>
+   <div class="row" style="margin-top:10px"><button class="btn" data-act="paste">목록에 추가</button></div></div>`,
+  home: () => {
+    const open = db.projects.filter(p => p.visited.length < 9).length, p = current();
+    return `<div class="h"><div><h1>건축사님, 오늘 검토할 대지를 넣어주세요</h1><p>지번 하나로 법규·규모·대안·보고서까지 이어집니다.</p></div></div>
+    <div class="card" style="margin-bottom:14px"><form class="in" id="newf"><input id="jibun" placeholder="예: 부산 수영구 민락동 113-21" aria-label="지번"><button class="btn">${icon('proj')}새 검토 시작</button></form></div>
+    <div class="grid g3" style="margin-bottom:14px">${kpi('진행 중 검토', open, '건')}${kpi('전체 프로젝트', db.projects.length, '건')}${kpi('확인 필요 법규', p ? calc(p).law.filter(r => r[4] !== 'ok').length : 0, '항목', p ? h(p.name) : '')}</div>
+    <div class="card"><div class="ttl"><h3>최근 프로젝트</h3><a class="btn g" href="#proj">전체 보기</a></div>${pjList(db.projects.slice(0, 5))}</div>`;
+  },
+  proj: () => `<div class="h"><div><h1>프로젝트</h1><p>검토 중인 대지 목록 (이 기기에 저장)</p></div><a class="btn" href="#home">+ 새 검토</a></div><div class="card">${pjList(db.projects)}</div>`,
+  flow: () => `<div class="h"><div><h1>건축사 업무 흐름</h1><p>건축주께 보여드리는 설계부터 준공까지의 과정</p></div><button class="btn g noprint" data-act="print">PDF로 받기</button></div>
+  <div class="flow">${[['상담·사전검토', '법규·규모를 먼저 확인해 사전검토 보고서를 드립니다.', '2~3주'], ['계약', '설계·감리 범위와 대가를 정합니다.', '1주'], ['계획설계', '배치 대안과 매스를 함께 정합니다.', '4~6주'], ['건축허가', '도서를 갖춰 인허가를 접수합니다.', '4~8주'], ['실시설계', '시공 가능한 도면과 내역을 만듭니다.', '6~10주'], ['착공·감리', '현장에서 설계대로 지어지는지 확인합니다.', '공사기간'], ['사용승인', '준공 검사 후 입주합니다.', '2~4주']].map(r => `<div class="card"><h3 style="font-size:16px">${r[0]}</h3><p>${r[1]}</p><span class="chip" style="margin-top:10px">${r[2]}</span></div>`).join('')}</div>`,
+  out: () => {
+    const p = current();
+    if (!p) return '<div class="h"><div><h1>출력</h1><p>먼저 홈에서 검토를 하나 시작해 주세요.</p></div></div>';
+    return `<div class="h"><div><h1>출력</h1><p>내보낼 프로젝트를 고르세요</p></div></div>
+    <label class="f" style="max-width:420px;margin-bottom:14px">프로젝트<select class="fi" id="curpj">${db.projects.map(q => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${h(q.name)} — ${h(q.addr)}</option>`).join('')}</select></label>
+    <div class="out">${[['PDF', '#e9568a', '건축주 보고서 (인쇄 → PDF로 저장)', 'pdf'], ['HWPX', '#5aa0f0', '보고서. 한글에서 열고 .hwp로 저장', 'hwpx'], ['XLSX', '#4fbf8a', '체크리스트 · 법규 · 규모 · 사업비 · 일정', 'xlsx'], ['DXF', '#f2c46b', '지스타캐드 배치도 3안', 'dxf'], ['SKP', '#c58cf0', '스케치업 SITE · Mass · 일조사선', 'rb']].map(r => `<div class="card fmt"><div class="x" style="background:${r[1]}22;color:${r[1]}">${r[0]}</div><div><b>${r[0]}</b><p>${r[2]}</p><button class="btn g" data-x="${r[3]}">내보내기</button></div></div>`).join('')}</div>`;
+  },
+  set: () => {
+    const s = db.settings, c = Object.assign({}, D.DEFAULTS, s);
+    const f = (k, l, type, ph) => `<label class="f">${l}<input class="fi" data-s="${k}" type="${type || 'text'}" step="any" value="${h(type === 'number' ? c[k] : s[k])}" placeholder="${ph || ''}"></label>`;
+    const n = (k, l) => f(k, l, 'number');
+    return `<div class="h"><div><h1>설정</h1><p>이 기기의 브라우저에만 저장됩니다</p></div></div>
+    <div class="grid g2"><div class="card"><h3 style="font-size:17px">사무소 정보</h3>${f('office', '사무소명')}${f('architect', '대표 건축사')}${f('bizno', '사업자등록번호 (견적서용)')}${f('officeAddr', '사무소 주소')}${f('tel', '전화')}
+    <h3 style="font-size:17px;margin-top:20px">브이월드 연동</h3>${f('vworldKey', '인증키', 'password', '발급 후 입력')}${f('domain', '키 발급 때 등록한 도메인', 'text', location.origin)}<p class="sample" style="margin:8px 0 0"><a href="https://www.vworld.kr/dev/v4api.do" target="_blank" rel="noopener" style="color:var(--acc)">브이월드에서 인증키 발급받기</a></p>
+    <h3 style="font-size:17px;margin-top:20px">자료 백업 · 기기 옮기기</h3><div class="row" style="margin-top:8px"><button class="btn g" data-act="backup">백업 파일 받기</button><label class="btn g">백업 불러오기<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
+    <div class="card"><h3 style="font-size:17px">평당 공사비 (만원, 임시값)</h3><div class="two">${n('cost_neigh', '근린생활시설')}${n('cost_office', '업무시설')}${n('cost_house', '단독주택')}${n('cost_multi', '다가구주택')}${n('cost_stay', '숙박시설')}${n('cost_etc', '기타')}</div>
+    <h3 style="font-size:17px;margin-top:20px">사업비 요율</h3><div class="two">${n('rate_design', '설계비(%)')}${n('rate_super', '감리비(%)')}${n('rate_permit', '인허가·부담금(%)')}${n('rate_reserve', '예비비(%)')}${n('cost_survey', '측량·지질조사(만원)')}</div>
+    <h3 style="font-size:17px;margin-top:20px">주차 기준 (㎡당 1대, 부산 조례 별표7)</h3><div class="two">${n('park_neigh', '근린생활시설')}${n('park_office', '업무시설')}${n('park_stay', '숙박시설')}${n('park_etc', '기타')}</div></div></div>`;
+  }
+};
+
+/* ---------- 내보내기 ---------- */
+function download(name, data, type) {
+  // 스케치업 스크립트: 다운로드 폴더로 받고, 켜져 있는 스케치업(DLS 확장)이 .skp 로 저장
+  if (/\.rb$/i.test(name)) { skpDownload(name, data); return; }
+  // 작업 폴더가 연결돼 있으면 D:\01 Projects\…\검토 에 바로 저장
+  if (D.folder && D.folder.connected()) {
+    const proj = /^#p-/.test(location.hash) ? current() : null;
+    D.folder.write(name, data, type, proj, save).then(path => { if (path) toast('저장: ' + path); else dl(name, data, type); });
+    return;
+  }
+  dl(name, data, type);
+}
+async function skpDownload(name, data) {
+  const proj = /^#p-/.test(location.hash) ? current() : null;
+  let dest = '';
+  if (D.folder && D.folder.connected() && proj) {
+    const dp = await D.folder.dirPath(proj, save);
+    if (dp) dest = (db.settings.projRoot || 'D:\\01 Projects').replace(/\\+$/, '') + '\\' + dp.join('\\') + '\\' + name.replace(/\.rb$/i, '.skp').replace(/[\\/:*?"<>|]+/g, '_');
+  }
+  // 저장 위치를 스크립트 둘째 줄에 적어 둔다 (스케치업 확장이 읽음)
+  if (dest) data = data.replace(/^([^\n]*\n)/, `$1# DLS-SAVE: ${dest}\r\n`);
+  dl(name, data, 'text/plain');
+  setTimeout(() => toast(dest ? '스케치업이 켜져 있으면 몇 초 안에 검토 폴더에 .skp 로 저장됩니다' : '스케치업이 켜져 있으면 몇 초 안에 다운로드 폴더에 .skp 로 저장됩니다'), 400);
+}
+function dl(name, data, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: type || 'application/octet-stream' }));
+  a.download = name.replace(/[\\/:*?"<>|]+/g, '_');
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+function exportAs(kind, p) {
+  const c = calc(p), base = `${p.name}_${new Date().toISOString().slice(0, 10)}`;
+  if (kind === 'xlsx') download(base + '.xlsx', D.xlsx(D.report.sheets(p, c, db.settings)));
+  else if (kind === 'hwpx') download(base + '.hwpx', D.hwpx(D.report.blocks(p, c, db.settings)));
+  else if (kind === 'rvx') download(base + '_법규검토서.xlsx', D.xlsx([D.company.reviewSheet(p, c.alt)]));
+  else if (kind === 'rvh') download(base + '_법규검토서.hwpx', D.hwpx(D.company.reviewBlocks(p, c.alt, db.settings)));
+  else if (kind === 'bdx') download(base + '_공사비.xlsx', D.xlsx([D.company.breakdownSheet(p, bdOf(p, c), c.alt.gfa)]));
+  else if (kind === 'estx') download(base + '_설계견적서.xlsx', D.xlsx(D.report.estimateSheets(p, D.estimate(p, c.cost.items[1][2]), db.settings)));
+  else if (kind === 'esth') download(base + '_설계견적서.hwpx', D.hwpx(D.report.estimateBlocks(p, D.estimate(p, c.cost.items[1][2]), db.settings)));
+  else if (kind === 'dxf') download(base + '_배치도.dxf', D.dxf(p, c.alts));
+  else if (kind === 'rb') download(base + '_mass.rb', D.ruby(p, c.alts, 'all'));
+  else if (kind === 'site3d') { D.site3d.run(p, db.settings, download, toast); return; }
+  else if (kind === 'rbsun') download(base + '_sun.rb', D.ruby(p, c.alts, 'sun'));
+  else if (kind === 'pdf') { location.hash = `p-${p.id}-report`; setTimeout(() => window.print(), 400); return; }
+  toast('파일을 내려받았습니다');
+}
+
+/* ---------- 한국건축규정 체크리스트 (원본은 사용자 파일: 이 기기에만 보관) ---------- */
+const KBKEY = 'dls.kbc';
+let kbList = [];
+try { kbList = JSON.parse(localStorage.getItem(KBKEY)) || []; } catch (e) { kbList = []; }
+(window.DLS_LOCAL || []).forEach(t => { if (!kbList.some(x => x.name === t.name)) kbList.push(t); });
+const kbDocs = {};
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+function kbPick(p, c) {
+  const want = c.alt.floors.some(f => f.use === '다가구주택') ? '다가구' : '근린';
+  return kbList.find(t => t.name === p.kbFile) || kbList.find(t => t.name.includes(want)) || kbList[0];
+}
+async function kbDoc(t) { return kbDocs[t.name] || (kbDocs[t.name] = await D.kbc.parse(bytes(t.b64).buffer)); }
+const KBSTATE = { auto: ['ok', '자동'], chk: ['chk', '확인 필요'], user: ['ok', '직접 선택'], '': ['no', '선택 필요'] };
+async function kbRender() {
+  const box = $('#kbbox'), p = current();
+  if (!box || !p) return;
+  const c = calc(p), t = kbPick(p, c);
+  const loader = `<label class="btn g">원본 불러오기<input type="file" id="kbfile" accept=".xlsx" hidden multiple></label>`;
+  if (!t) {
+    box.innerHTML = `<div class="ttl"><h3>한국건축규정 체크리스트 (세움터)</h3>${loader}</div><p style="color:var(--sub);margin:0">대한건축사협회 샘플 또는 세움터에서 "엑셀내리기" 한 파일(.xlsx)을 한 번만 불러오면 이 기기에 저장됩니다. <a style="color:var(--acc)" target="_blank" rel="noopener" href="https://www.kira.or.kr/jsp/main/02/01.jsp?mode=read&ba_id=249562">샘플 받는 곳</a></p>`;
+    return;
+  }
+  let doc, rows;
+  try { doc = await kbDoc(t); rows = D.kbc.plan(p, c.alt, doc); } catch (e) { box.innerHTML = `<div class="ttl"><h3>한국건축규정 체크리스트</h3>${loader}</div><p>${h(e.message)}</p>`; return; }
+  if (!box.isConnected) return;
+  const count = s => rows.filter(x => x.state === s).length;
+  const item = x => `<tr><td data-l="문항"><b>${h(x.q.title.split('(')[0])}</b><br><small>${h(x.q.title.slice(x.q.title.indexOf('(') + 1, -1))}</small></td><td data-l="선택"><select class="fi" data-kb="${x.q.no}" aria-label="${h(x.q.title)}"><option value="">— 선택 —</option>${x.q.answers.map(a => `<option value="${h(a.name)}" ${x.sel === a ? 'selected' : ''}>${h(a.name)}</option>`).join('')}</select>${x.sel && x.sel.clauses.length ? `<div class="clauses">${x.sel.clauses.map(cl => `<label><input type="checkbox" data-kbn="${x.q.no}" value="${h(cl)}" ${x.clauses.includes(cl) ? 'checked' : ''}>${h(cl)}</label>`).join('')}</div>` : ''}</td><td data-l="상태">${chip(...KBSTATE[x.state])}</td></tr>`;
+  const table = list => `<table class="stack kb"><thead><tr><th>문항</th><th>선택</th><th>상태</th></tr></thead><tbody>${list.map(item).join('')}</tbody></table>`;
+  const groups = list => { const m = new Map(); list.forEach(x => { if (!m.has(x.q.law)) m.set(x.q.law, []); m.get(x.q.law).push(x); }); return [...m].map(([law, l]) => `<h4 style="margin:16px 0 4px">${h(law.replace('&middot;', '·'))}</h4>${table(l)}`).join(''); };
+  const main = rows.filter(x => !(x.state === 'chk' && x.sel && x.sel.name === '대상법규아님'));
+  const rest = rows.filter(x => !main.includes(x));
+  box.innerHTML = `<div class="ttl"><h3>한국건축규정 체크리스트 (세움터)</h3><div class="row"><button class="btn" data-act="kbdown">엑셀 받기</button>${loader}</div></div>
+  <label class="f" style="max-width:480px">원본 양식<select class="fi" id="kbtpl">${kbList.map(x => `<option ${x === t ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select></label>
+  <p style="margin:10px 0">전체 ${rows.length}문항 · ${chip('ok', '자동 ' + (count('auto') + count('user')))} ${chip('chk', '확인 필요 ' + count('chk'))} ${count('') ? chip('no', '선택 필요 ' + count('')) : ''}</p>
+  <p class="sample" style="margin:0 0 8px">초안입니다. "적합" 항목은 도면 확정 후 확인하고, 조항 체크는 해당하는 것을 직접 눌러 주세요. 세움터에 올리기 전에 전체를 검토해야 합니다.</p>
+  ${groups(main)}<details style="margin-top:14px"><summary>'대상법규아님'으로 둔 특별법 ${rest.length}문항 (지정구역 여부 확인)</summary>${groups(rest)}</details>`;
+}
+
+/* ---------- 라우팅 · 이벤트 ---------- */
+function nav(cur) {
+  const html = MENU.map(([k, l]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}">${icon(k)}<span>${l}</span></a>`).join('');
+  $('#nav').innerHTML = html; $('#btab').innerHTML = html;
+}
+let last = '';
+function route() {
+  const hash = (location.hash || '#home').slice(1), m = hash.match(/^p-(\w+)-(\w+)$/), y = window.scrollY;
+  const p = m && byId(m[1]);
+  if (p && S[m[2]]) {
+    const st = m[2], k = STEPS.findIndex(s => s[0] === st);
+    db.current = p.id;
+    if (!p.visited.includes(st)) p.visited.push(st);
+    save(); nav('proj');
+    V.innerHTML = `<div class="h ${st === 'report' ? 'noprint' : ''}"><div><h1>${h(p.name)}</h1><p>${h(p.addr)} · ${h(p.zone)}</p></div><div class="row noprint"><a class="btn g" href="#out">출력</a></div></div>
+    <nav class="steps">${STEPS.map(([s, l], i) => `<a href="#p-${p.id}-${s}" class="${s === st ? 'on' : p.visited.includes(s) ? 'done' : ''}"><span class="n">${i + 1}</span>${l}</a>`).join('')}</nav>
+    ${S[st](p, calc(p))}
+    <div class="row noprint" style="justify-content:space-between;margin-top:16px">${k > 0 ? `<a class="btn g" href="#p-${p.id}-${STEPS[k - 1][0]}">← ${STEPS[k - 1][1]}</a>` : '<span></span>'}${k < 8 ? `<a class="btn" href="#p-${p.id}-${STEPS[k + 1][0]}">${STEPS[k + 1][1]} →</a>` : ''}</div>`;
+  } else {
+    const k = PAGES[hash] ? hash : 'home'; nav(k); V.innerHTML = PAGES[k]();
+  }
+  if (hash !== last) { window.scrollTo(0, 0); const on = V.querySelector('.steps a.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+  else window.scrollTo(0, y);
+  last = hash;
+  zoneRender(); libRender();
+  kbRender().then(() => { if (kbScroll != null) { window.scrollTo(0, kbScroll); kbScroll = null; } });
+}
+let kbScroll = null;
+
+document.addEventListener('click', e => {
+  const t = s => e.target.closest(s);
+  let el;
+  if ((el = t('[data-x]'))) {
+    if (el.dataset.x === 'compx') { download(`설계공모_현황_${today()}.xlsx`, D.xlsx([D.company.compSheet(compList())])); return; }
+    const p = current(); if (p) exportAs(el.dataset.x, p);
+  }
+  else if ((el = t('[data-month]'))) {
+    const n = +el.dataset.month, [y, m] = calMonth.split('-').map(Number), d = new Date(y, m - 1 + n, 1);
+    calMonth = n ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : today().slice(0, 7); route();
+  }
+  else if ((el = t('[data-ck]'))) { const q = db.comps.find(x => x.id === el.dataset.ck); if (q) download(`설계공모_통합체크리스트_${q.name}.xlsx`, D.xlsx(D.company.compChecklist(q))); }
+  else if ((el = t('[data-delc]'))) {
+    if (el.dataset.sure) { db.comps = db.comps.filter(x => x.id !== el.dataset.delc); save(); route(); }
+    else { el.dataset.sure = 1; el.textContent = '정말 삭제'; setTimeout(() => { delete el.dataset.sure; el.textContent = '삭제'; }, 3000); }
+  }
+  else if ((el = t('[data-alt]'))) { const p = current(); p.alt = +el.dataset.alt; p.updated = new Date().toISOString(); save(); route(); }
+  else if ((el = t('[data-del]'))) {
+    // 두 번 눌러 삭제
+    if (el.dataset.sure) { db.projects = db.projects.filter(p => p.id !== el.dataset.del); if (db.current === el.dataset.del) db.current = ''; save(); route(); }
+    else { el.dataset.sure = 1; el.textContent = '정말 삭제'; setTimeout(() => { delete el.dataset.sure; el.textContent = '삭제'; }, 3000); }
+  } else if ((el = t('[data-act]'))) {
+    const a = el.dataset.act;
+    if (a === 'print') window.print();
+    else if (a === 'kbdown') {
+      const p = current(), c = calc(p), t = kbPick(p, c);
+      kbDoc(t).then(doc => {
+        const rows = D.kbc.plan(p, c.alt, doc);
+        download(`${p.name}_한국건축규정체크리스트.xlsx`, D.kbc.fill(doc, rows));
+        const left = rows.filter(x => !x.sel).length;
+        toast(left ? `내려받았습니다. 선택 안 한 문항 ${left}개가 비어 있습니다` : '내려받았습니다. 세움터 "엑셀올리기"로 올려주세요');
+      }).catch(e => toast('작성 실패: ' + e.message));
+    }
+    else if (a === 'paste') {
+      const list = D.company.parsePaste($('#paste').value, new Date().getFullYear()).filter(n => !db.comps.some(o => o.name === n.name));
+      if (!list.length) { toast('추가할 행이 없습니다. 엑셀에서 지역~비고 열을 함께 복사해 주세요'); return; }
+      db.comps.push(...list); save(); route(); toast(`${list.length}건을 추가했습니다`);
+    }
+    else if (a === 'lookup') lookup(current());
+    else if (a === 'backup') download(`dls_backup_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ projects: db.projects, comps: db.comps, outs: db.outs, settings: Object.assign({}, db.settings, { vworldKey: '' }) }, null, 1), 'application/json');
+  }
+});
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'newf') return;
+  e.preventDefault();
+  const v = $('#jibun').value.trim();
+  v ? create(v) : toast('지번을 입력해 주세요');
+});
+const NUMERIC = ['bdTotal', 'units', 'unitArea', 'area', 'width', 'depth', 'roadS', 'roadN', 'roadE', 'roadW', 'front', 'side', 'floorH', 'maxFloors'];
+let timer = 0;
+// 입력 직후 다시 그리면 클릭·탭 이동이 끊기므로 잠깐 미뤄서 그리고 포커스를 되돌림
+function refresh() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const a = document.activeElement, sel2 = a && ['p', 's', 'm', 'e', 'a', 'r', 'rv', 'pl', 'chk'].map(k => a.dataset && a.dataset[k] ? `[data-${k}="${a.dataset[k]}"]` : '').join('');
+    route();
+    if (sel2) { const n = V.querySelector(sel2); if (n) n.focus({ preventScroll: true }); }
+  }, 60);
+}
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.id === 'curpj') { db.current = el.value; save(); return; }
+  if (el.id === 'libdoc') { libDoc = el.value; libQ = ''; libRender(); return; }
+  if (el.id === 'libq') { libQ = el.value; libRender(); return; }
+  if (el.dataset.pl || el.dataset.chk) {
+    const q = current();
+    if (el.dataset.pl) (q.plan = q.plan || {})[el.dataset.pl] = el.value.trim(); else q[el.dataset.chk] = el.checked;
+    q.updated = new Date().toISOString(); save(); refresh(); return;
+  }
+  if (el.id === 'kbfile') {
+    (async () => {
+      for (const f of el.files) {
+        const buf = await f.arrayBuffer();
+        const doc = await D.kbc.parse(buf);
+        let bin = ''; new Uint8Array(buf).forEach(b => bin += String.fromCharCode(b));
+        kbList = kbList.filter(t => t.name !== f.name); kbList.push({ name: f.name, b64: btoa(bin) }); kbDocs[f.name] = doc;
+        if (current()) { current().kbFile = f.name; save(); }
+      }
+      try { localStorage.setItem(KBKEY, JSON.stringify(kbList)); } catch (e) { toast('저장공간이 부족해 이번에만 사용합니다'); }
+      route(); toast('원본을 불러왔습니다');
+    })().catch(e => toast(e.message));
+    return;
+  }
+  if (el.id === 'kbtpl' || el.dataset.kb || el.dataset.kbn) {
+    const p = current();
+    if (el.id === 'kbtpl') p.kbFile = el.value;
+    else if (el.dataset.kb) (p.kb = p.kb || {})[el.dataset.kb] = el.value;
+    else { const k = el.dataset.kbn, set = new Set((p.kbN = p.kbN || {})[k] || []); el.checked ? set.add(el.value) : set.delete(el.value); p.kbN[k] = [...set]; }
+    p.updated = new Date().toISOString(); save();
+    if (!el.dataset.kbn) { const open = !!V.querySelector('#kbbox details[open]'); kbRender().then(() => { const d = V.querySelector('#kbbox details'); if (d) d.open = open; }); }
+    return;
+  }
+  if (el.id === 'restore') {
+    const file = el.files[0]; if (!file) return;
+    file.text().then(txt => {
+      const d = JSON.parse(txt);
+      if (!Array.isArray(d.projects)) throw new Error();
+      const ids = new Set(db.projects.map(p => p.id));
+      const add = d.projects.filter(p => p && /^\w+$/.test(p.id) && !ids.has(p.id)).map(p => Object.assign(D.newProject(), p));
+      db.projects.push(...add);
+      const addC = (Array.isArray(d.comps) ? d.comps : []).filter(q => q && /^\w+$/.test(q.id) && !db.comps.some(o => o.id === q.id || o.name === q.name));
+      const addO = (Array.isArray(d.outs) ? d.outs : []).filter(o => o && /^\w+$/.test(o.id) && !db.outs.some(x => x.id === o.id));
+      db.outs.push(...addO);
+      db.comps.push(...addC); db.settings = Object.assign({}, db.settings, d.settings, { vworldKey: db.settings.vworldKey });
+      save(); route(); toast(`프로젝트 ${add.length}건, 설계공모 ${addC.length}건을 불러왔습니다`);
+    }).catch(() => toast('백업 파일을 읽지 못했습니다'));
+    return;
+  }
+  if (el.dataset.s) { db.settings[el.dataset.s] = el.type === 'number' ? +el.value : el.value.trim(); save(); return; }
+  const p = current();
+  if (!p || !(el.dataset.p || el.dataset.m || el.dataset.e || el.dataset.a || el.dataset.r || el.dataset.rv)) return;
+  if (el.dataset.rv) { (p.review = p.review || {})[el.dataset.rv] = el.value.trim(); p.updated = new Date().toISOString(); save(); return; }
+  if (el.dataset.r) { (p.bdRatios = p.bdRatios || [])[+el.dataset.r] = el.value; save(); refresh(); return; }
+  if (el.dataset.e) (p.est = p.est || {})[el.dataset.e] = el.value;
+  else if (el.dataset.a) { p.est = p.est || {}; (p.est.amounts = p.est.amounts || [])[+el.dataset.a] = el.value; }
+  else if (el.dataset.m) p.months[el.dataset.m] = +el.value;
+  else {
+    const k = el.dataset.p;
+    p[k] = NUMERIC.includes(k) ? Math.max(0, +el.value || 0) : el.value;
+    if (k === 'addr') { p.pnus = null; p.origin = null; p.lotPolys = null; p.eum = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; p.polygon = null; p.jiga = ''; p.layers = null; p.zoneSrc = ''; p.eumChecked = false; }
+    if (k === 'zone') p.zoneSrc = '';
+    if (k === 'width' || k === 'depth') { p.polygon = null; p.fit = null; p.roadPolys = null; p.nbrPolys = null; }
+  }
+  p.updated = new Date().toISOString(); save(); refresh();
+});
+// 외주 관리 · 작업 폴더 · 화면 덧붙임
+PAGES.outs = () => (D.outs ? D.outs.page() : '');
+{ const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
+{ const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
+{ const _site = S.site; S.site = (p, c) => _site(p, c) + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
+if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
+if (D.folder) D.folder.init({ route, toast, save, current });
+if (D.parcels) D.parcels.init({ route, save, current });
+window.addEventListener('hashchange', route);
+route();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

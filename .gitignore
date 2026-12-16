@@ -1,0 +1,12 @@
+# 허용 목록 방식: 앱 파일만 올림 (회사 양식·내부 메모는 어떤 이름이든 제외)
+/*
+!/.gitignore
+!/index.html
+!/sw.js
+!/manifest.webmanifest
+!/icons/
+!/js/
+!/test/
+!/tools/
+tools/__pycache__/
+test/__pycache__/
