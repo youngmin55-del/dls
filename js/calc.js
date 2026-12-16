@@ -51,7 +51,8 @@ const USES = {
 const DEFAULTS = {
   park_neigh: 134, park_office: 100, park_multi: 100, park_stay: 134, park_etc: 200,
   cost_neigh: 750, cost_office: 780, cost_house: 850, cost_multi: 720, cost_stay: 850, cost_etc: 700, // 만원/평 (임시)
-  rate_design: 5, rate_super: 2.5, rate_permit: 1, rate_reserve: 5, cost_survey: 600 // %, 만원
+  rate_design: 5, rate_super: 2.5, rate_permit: 1, rate_reserve: 5, cost_survey: 600, // %, 만원
+  rm_neigh: 150, rm_stay: 230, rm_house: 180, rm_etc: 150, rm_major: 90, cost_struct: 300 // 기존건물: 용도변경 실내공사·대수선 보강 만원/평, 구조안전·석면조사 등 만원 (임시)
 };
 
 function newProject(o) {
@@ -401,8 +402,29 @@ function lawRows(p, alt) {
 }
 const JUDGE = { ok: '적합', chk: '확인 필요', no: '부적합' };
 
+// 기존 건물(대수선·용도변경): 바뀌는 층의 실내공사 + 대수선 보강 + 조사비
+function exWork(p) {
+  const b = p.bld, U = g.DLS.uses; if (!b) return { chg: [], area: 0, major: false };
+  const chg = b.floors.map((f, i) => ({ f, i, to: U && U.byId((p.chg || {})[i]) })).filter(x => x.to);
+  return { chg, area: r1(chg.reduce((t, x) => t + x.f.area, 0)), major: (p.kinds || []).some(k => /대수선|리모델링/.test(k)), tot: (b.title[0] || {}).tot || 0 };
+}
 function costs(p, alt, settings) {
   const c = Object.assign({}, DEFAULTS, settings || {});
+  if (alt.existing) {
+    const w = exWork(p), key = to => ({ 숙박시설: 'rm_stay', 단독주택: 'rm_house', 다가구주택: 'rm_house', 공동주택: 'rm_house' }[to.coarse] || (/근린/.test(to.coarse) ? 'rm_neigh' : 'rm_etc'));
+    const fit = Math.round(w.chg.reduce((t, x) => t + x.f.area / PY * +c[key(x.to)], 0)), major = w.major ? Math.round(w.tot / PY * +c.rm_major) : 0, build = fit + major;
+    const pct = k => Math.round(build * +c[k] / 100);
+    const items = [
+      ['용도변경 실내공사', w.chg.length ? `바뀌는 층 ${w.area}㎡ × 변경 용도별 평당 단가 (마감·설비·소방 포함)` : '변경 층 없음', fit],
+      ['대수선 보강공사', w.major ? `연면적 ${w.tot}㎡ × 평당 ${c.rm_major}만원 (구조·외피·노후설비)` : '해당 없음', major],
+      ['설계비', `공사비의 ${c.rate_design}%`, pct('rate_design')],
+      ['감리비', `공사비의 ${c.rate_super}%`, pct('rate_super')],
+      ['인허가·부담금', `공사비의 ${c.rate_permit}% (하수도 원인자부담금 등 별도 확인)`, pct('rate_permit')],
+      ['구조안전·석면조사 등', '구조안전 확인, 석면조사, 현황 실측', Math.round(+c.cost_struct)],
+      ['예비비', `공사비의 ${c.rate_reserve}%`, pct('rate_reserve')]
+    ];
+    return { items, total: items.reduce((a, x) => a + x[2], 0), build };
+  }
   let build = 0;
   alt.floors.forEach(f => build += f.area / PY * +c[(USES[f.use] || USES['기타']).cost]);
   if (alt.pilotiArea) build += alt.pilotiArea / PY * +c[(USES[p.use1] || USES['기타']).cost] * 0.5;
@@ -430,8 +452,17 @@ function estimate(p, designMan) {
 }
 
 const PHASES = [['plan', '기획·계약'], ['design', '계획설계'], ['permit', '건축허가'], ['cd', '실시설계'], ['commence', '착공신고'], ['build', '공사·감리']];
+const PHASES_EX = [['plan', '기획·계약'], ['survey', '현황조사·실측'], ['design', '설계'], ['permit', '인허가'], ['build', '공사·감리'], ['use', '사용승인·영업신고']];
 function schedule(p, alt) {
   let t = 0;
+  if (alt.existing) {
+    const w = exWork(p), proc = (alt.chgProc || []).join(' '), major = w.major;
+    const auto = { plan: 0.5, survey: 0.5, design: 1, permit: /허가/.test(proc) || major ? 1 : /신고/.test(proc) ? 0.5 : 0.3, build: r1(1.5 + w.chg.length * 0.4 + (major ? 1 : 0)), use: 0.5 };
+    const [y, m] = String(p.start || '2027-01').split('-').map(Number);
+    const ym = off => { const k = (m - 1) + Math.floor(off); return `${y + Math.floor(k / 12)}.${String(k % 12 + 1).padStart(2, '0')}`; };
+    const rows = PHASES_EX.map(([k, label]) => { const len = +(p.months && p.months[k]) || auto[k]; const row = { key: k, label, start: t, len, from: ym(t), to: ym(t + len - 0.01) }; t += len; return row; });
+    return { rows, total: r1(t) };
+  }
   const [y, m] = String(p.start || '2027-01').split('-').map(Number);
   const ym = off => { const k = (m - 1) + Math.floor(off); return `${y + Math.floor(k / 12)}.${String(k % 12 + 1).padStart(2, '0')}`; };
   const rows = PHASES.map(([k, label]) => {
@@ -442,5 +473,5 @@ function schedule(p, alt) {
   return { rows, total: r1(t) };
 }
 
-g.DLS = Object.assign(g.DLS || {}, { existingAlt, landscapeCase, EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
+g.DLS = Object.assign(g.DLS || {}, { exWork, PHASES_EX, existingAlt, landscapeCase, EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
 })(typeof window !== 'undefined' ? window : globalThis);

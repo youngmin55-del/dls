@@ -16,6 +16,10 @@ const IC = {
 const icon = k => `<svg class="ic" viewBox="0 0 24 24">${IC[k]}</svg>`;
 const MENU = [['home', '홈'], ['proj', '프로젝트'], ['comp', '설계공모'], ['outs', '외주'], ['lib', '법령'], ['flow', '업무 흐름'], ['out', '출력'], ['set', '설정']];
 const STEPS = [['site', '대지정보'], ['law', '법규검토'], ['scale', '규모검토'], ['sun', '일조사선'], ['plan', '배치대안'], ['sketch', '스케치업'], ['check', '체크리스트'], ['cost', '사업비·일정'], ['report', '건축주 보고서']];
+// 대수선·용도변경처럼 규모를 늘리지 않는 기존 건물 작업은 최대 규모·일조·배치 대신 변경 검토
+const STEPS_EX = [['site', '대지정보'], ['change', '변경검토'], ['law', '법규검토'], ['sketch', '스케치업'], ['check', '체크리스트'], ['cost', '공사비·일정'], ['report', '건축주 보고서']];
+const exOnlyP = p => !!(D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p));
+const stepsOf = p => (exOnlyP(p) ? STEPS_EX : STEPS);
 const $ = s => document.querySelector(s), V = $('#view');
 const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v, d) => Number(v).toLocaleString('ko-KR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
@@ -476,7 +480,7 @@ const S = {
   cost: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>전체 사업비</h3><span class="chip chk">토지비 제외 · 단가는 설정에서</span></div>${costTable(c)}</div>
    <div class="card"><div class="ttl"><h3>전체 일정</h3><span class="chip">약 ${c.sch.total}개월</span></div>${gantt(c)}
    <label class="f">착수 월<input class="fi" type="month" data-p="start" value="${h(p.start)}"></label>
-   <div class="grid g3">${D.PHASES.map(([k, l]) => `<label class="f">${l}(개월)<input class="fi" type="number" step="0.5" min="0" data-m="${k}" value="${p.months[k] || ''}" placeholder="${k === 'build' ? '자동' : ''}"></label>`).join('')}</div></div></div>${bdCard(p, c)}${estCard(p, c)}`,
+   <div class="grid g3">${c.sch.rows.map(({ key: k, label: l, len }) => `<label class="f">${l}(개월)<input class="fi" type="number" step="0.5" min="0" data-m="${k}" value="${(p.months || {})[k] || ''}" placeholder="자동 ${len}"></label>`).join('')}</div></div></div>${bdCard(p, c)}${estCard(p, c)}`,
   report: (p, c) => `<div class="card noprint" style="margin-bottom:14px"><div class="ttl" style="margin:0"><h3>건축주 미팅용 보고서</h3><div class="row"><button class="btn ${repEditing ? '' : 'g'}" data-act="repedit">${repEditing ? '편집 마침' : '글 고치기'}</button>${p.repEdit ? '<button class="btn g" data-act="represet">자동 내용으로 되돌리기</button>' : ''}<button class="btn" data-act="print">PDF (인쇄)</button><button class="btn g" data-x="hwpx">한글(.hwpx)</button><button class="btn g" data-x="xlsx">엑셀</button></div></div>
    ${repEditing ? '<p class="note" style="margin:10px 0 0">보고서의 글자를 눌러 바로 고치세요. 고친 내용은 이 프로젝트에 저장되고, 인쇄(PDF)에 그대로 나옵니다.</p>' : p.repEdit ? `<p class="note w" style="margin:10px 0 0">고친 보고서(${h(p.repEdit.at.slice(0, 16).replace('T', ' '))})를 보여주고 있습니다. 검토 내용을 바꿨다면 "자동 내용으로 되돌리기" 후 다시 고치세요.</p>` : ''}</div>
    <div class="report${repEditing ? ' editing' : ''}" ${repEditing ? 'contenteditable="true" spellcheck="false"' : ''}>${p.repEdit ? p.repEdit.html : reportPages(p, c)}</div>`
@@ -527,14 +531,19 @@ function reportPages(p, c) {
     [`사업비 · 일정 (약 ${c.sch.total}개월)`, `<div class="pgrid"><div><table class="pt">${['항목', '산정 기준', '금액(만원)'].map(x => `<th>${x}</th>`).join('')}${c.cost.items.map(r => `<tr><td><b>${h(r[0])}</b></td><td>${h(r[1])}</td><td class="n">${num(r[2])}</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td class="n">${num(c.cost.total)}</td></tr></table><p class="pcap">개략 추정치 · 토지비·금융비용·부가세 제외</p></div>
       <div><table class="pt">${['단계', '기간', '개월'].map(x => `<th>${x}</th>`).join('')}${c.sch.rows.map(r => `<tr><td><b>${h(r.label)}</b></td><td>${h(r.from)} ~ ${h(r.to)}</td><td class="n">${r.len}</td></tr>`).join('')}</table>${gantt(c)}</div></div>`]
   ];
-  return `<section class="paper cover2"><small>${h(db.settings.office)}</small><h2>${h(p.name)}</h2><p>${h(p.addr)}</p><p class="cv">기획설계 검토 보고서 · ${today} · 건축사 ${h(db.settings.architect)}</p></section>
+  if (exOnlyP(p)) {   // 대수선·용도변경: 배치대안·규모일조 대신 변경 검토
+    for (let i = pages.length - 1; i >= 0; i--) if (pages[i] && /^배치 대안|^규모 · 일조/.test(pages[i][0])) pages.splice(i, 1);
+    if (D.change && p.bld) pages.splice(1, 0, ['변경 검토 — 가능 여부 · 층별 용도 · 주차', D.change.report(p, c, D)]);
+    pages.forEach(pg => { if (pg && /^사업비/.test(pg[0])) pg[0] = pg[0].replace('사업비', '공사비'); });
+  }
+  return `<section class="paper cover2"><small>${h(db.settings.office)}</small><h2>${h(p.name)}</h2><p>${h(p.addr)}</p><p class="cv">${exOnlyP(p) ? '대수선·용도변경 검토 보고서' : '기획설계 검토 보고서'} · ${today} · 건축사 ${h(db.settings.architect)}</p></section>
   ${pages.map(([t, body], i) => sheet(i + 1, t, body)).join('')}`;
 }
 
 /* ---------- 메뉴 화면 ---------- */
 const pjList = list => list.map(p => {
-  const done = p.visited.length;
-  return `<div class="pjw"><a class="pj" href="#p-${p.id}-site"><b>${h(p.name)}</b><span class="chip ${done === 9 ? 'ok' : ''}">${done === 9 ? '검토 완료' : done + '/9 단계'}</span><small>${h(p.addr) || '주소 미입력'} · ${h(p.zone)} · ${p.updated.slice(5, 10).replace('-', '.')}</small><div class="prog">${STEPS.map(([k]) => `<i class="${p.visited.includes(k) ? 'd' : ''}"></i>`).join('')}</div></a><button class="del" data-del="${p.id}" aria-label="${h(p.name)} 삭제">삭제</button></div>`;
+  const done = stepsOf(p).filter(([k]) => p.visited.includes(k)).length;
+  return `<div class="pjw"><a class="pj" href="#p-${p.id}-site"><b>${h(p.name)}</b><span class="chip ${done === stepsOf(p).length ? 'ok' : ''}">${done === stepsOf(p).length ? '검토 완료' : done + '/' + stepsOf(p).length + ' 단계'}</span><small>${h(p.addr) || '주소 미입력'} · ${h(p.zone)} · ${p.updated.slice(5, 10).replace('-', '.')}</small><div class="prog">${stepsOf(p).map(([k]) => `<i class="${p.visited.includes(k) ? 'd' : ''}"></i>`).join('')}</div></a><button class="del" data-del="${p.id}" aria-label="${h(p.name)} 삭제">삭제</button></div>`;
 }).join('') || '<p style="color:var(--sub);margin:6px 0">아직 검토한 대지가 없습니다. 지번을 넣고 새 검토를 시작해 주세요.</p>';
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -590,6 +599,7 @@ const PAGES = {
     <h3 style="font-size:17px;margin-top:20px">브이월드 연동</h3>${f('vworldKey', '인증키', 'password', '발급 후 입력')}${f('dataGoKrKey', '공공데이터포털 인증키 (건축물대장)', 'password', (window.DLS_KEYS || {}).dataGoKr ? 'local/keys.js 의 키 사용 중' : '일반 인증키(Decoding)')}${f('domain', '키 발급 때 등록한 도메인', 'text', location.origin)}<p class="sample" style="margin:8px 0 0"><a href="https://www.vworld.kr/dev/v4api.do" target="_blank" rel="noopener" style="color:var(--acc)">브이월드에서 인증키 발급받기</a></p>
     <h3 style="font-size:17px;margin-top:20px">자료 백업 · 기기 옮기기</h3><div class="row" style="margin-top:8px"><button class="btn g" data-act="backup">백업 파일 받기</button><label class="btn g">백업 불러오기<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
     <div class="card"><h3 style="font-size:17px">평당 공사비 (만원, 임시값)</h3><div class="two">${n('cost_neigh', '근린생활시설')}${n('cost_office', '업무시설')}${n('cost_house', '단독주택')}${n('cost_multi', '다가구주택')}${n('cost_stay', '숙박시설')}${n('cost_etc', '기타')}</div>
+    <h3 style="font-size:17px;margin-top:14px">기존 건물 공사 단가 (만원/평, 임시값)</h3><div class="two">${n('rm_neigh', '용도변경 실내 · 근린생활')}${n('rm_stay', '용도변경 실내 · 숙박')}${n('rm_house', '용도변경 실내 · 주택')}${n('rm_etc', '용도변경 실내 · 기타')}${n('rm_major', '대수선 보강 (연면적)')}${n('cost_struct', '구조안전·석면조사 등 (만원)')}</div>
     <h3 style="font-size:17px;margin-top:20px">사업비 요율</h3><div class="two">${n('rate_design', '설계비(%)')}${n('rate_super', '감리비(%)')}${n('rate_permit', '인허가·부담금(%)')}${n('rate_reserve', '예비비(%)')}${n('cost_survey', '측량·지질조사(만원)')}</div>
     <h3 style="font-size:17px;margin-top:20px">주차 기준 (㎡당 1대, 부산 조례 별표7)</h3><div class="two">${n('park_neigh', '근린생활시설')}${n('park_office', '업무시설')}${n('park_stay', '숙박시설')}${n('park_etc', '기타')}</div></div></div>`;
   }
@@ -692,14 +702,16 @@ function route() {
   const hash = (location.hash || '#home').slice(1), m = hash.match(/^p-(\w+)-(\w+)$/), y = window.scrollY;
   const p = m && byId(m[1]);
   if (p && S[m[2]]) {
-    const st = m[2], k = STEPS.findIndex(s => s[0] === st);
+    const SS = stepsOf(p);
+    if (!SS.some(s => s[0] === m[2])) { location.replace(`#p-${p.id}-${exOnlyP(p) ? 'change' : 'site'}`); return; }
+    const st = m[2], k = SS.findIndex(s => s[0] === st);
     db.current = p.id;
     if (!p.visited.includes(st)) p.visited.push(st);
     save(); nav('proj');
     V.innerHTML = `<div class="h ${st === 'report' ? 'noprint' : ''}"><div><h1>${h(p.name)}</h1><p>${h(p.addr)} · ${h(p.zone)}</p></div><div class="row noprint"><a class="btn g" href="#out">출력</a></div></div>
-    <nav class="steps">${STEPS.map(([s, l], i) => `<a href="#p-${p.id}-${s}" class="${s === st ? 'on' : p.visited.includes(s) ? 'done' : ''}"><span class="n">${i + 1}</span>${l}</a>`).join('')}</nav>
+    <nav class="steps">${SS.map(([s, l], i) => `<a href="#p-${p.id}-${s}" class="${s === st ? 'on' : p.visited.includes(s) ? 'done' : ''}"><span class="n">${i + 1}</span>${l}</a>`).join('')}</nav>
     ${S[st](p, calc(p))}
-    <div class="row noprint" style="justify-content:space-between;margin-top:16px">${k > 0 ? `<a class="btn g" href="#p-${p.id}-${STEPS[k - 1][0]}">← ${STEPS[k - 1][1]}</a>` : '<span></span>'}${k < 8 ? `<a class="btn" href="#p-${p.id}-${STEPS[k + 1][0]}">${STEPS[k + 1][1]} →</a>` : ''}</div>`;
+    <div class="row noprint" style="justify-content:space-between;margin-top:16px">${k > 0 ? `<a class="btn g" href="#p-${p.id}-${SS[k - 1][0]}">← ${SS[k - 1][1]}</a>` : '<span></span>'}${k < SS.length - 1 ? `<a class="btn" href="#p-${p.id}-${SS[k + 1][0]}">${SS[k + 1][1]} →</a>` : ''}</div>`;
   } else {
     const k = PAGES[hash] ? hash : 'home'; nav(k); V.innerHTML = PAGES[k]();
   }
@@ -841,6 +853,7 @@ document.addEventListener('change', e => {
 });
 // 외주 관리 · 작업 폴더 · 화면 덧붙임
 PAGES.outs = () => (D.outs ? D.outs.page() : '');
+S.change = (p, c) => { if (!window.DLS_LAW) loadLaw().then(() => route()); return D.change ? D.change.page(p, c, D) : ''; };
 { const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
 { const _scale = S.scale; S.scale = (p, c) => (D.bldreg && D.bldreg.existing(p) ? D.bldreg.scaleCard(p, D) + (D.bldreg.grows(p) ? _scale(p, c) : '') : _scale(p, c)) + (D.uses ? D.uses.card(p, c.alt, () => loadLaw().then(() => route())) : ''); }
@@ -853,6 +866,7 @@ if (D.kbclaw) D.kbclaw.init({ route, save, current });
 if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
 if (D.hyeonhwang) D.hyeonhwang.init({ route, save, current, toast });
+if (D.change) D.change.init({ route, save, current });
 window.addEventListener('hashchange', route);
 route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
