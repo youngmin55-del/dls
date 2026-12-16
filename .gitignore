@@ -3,6 +3,7 @@
 !/.gitignore
 !/index.html
 !/sw.js
+!/version.txt
 !/manifest.webmanifest
 !/icons/
 !/js/
