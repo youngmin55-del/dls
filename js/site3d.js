@@ -220,7 +220,6 @@ async function build(p, settings, opts, progress) {
     // 대상 대지 안 기존 건물은 따로 (철거 검토용)
     const sp = loc0.map(c => [c[0] - minX - fx, c[1] - minY - fy]);
     const onSite = loc0.length > 2 && pip(x, y, sp);
-    if (onSite && g.DLS.sitegeo && g.DLS.sitegeo.snapInside) rec[2] = g.DLS.sitegeo.snapInside(rec[2], sp).map(c => [f1(c[0]), f1(c[1])]);   // 지적 밖으로 나간 점은 경계에 붙임
     (onSite ? ONSITE : BLD).push(rec);
   });
   const zr = Z.filter(v => v != null), zmin = Math.min(...zr), zmax = Math.max(...zr);

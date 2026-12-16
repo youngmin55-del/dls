@@ -71,7 +71,8 @@ function detect(img, scale) {
   if (!best) return null;
   const B = new Uint8Array(w * hh); for (let s = 0; s < w * hh; s++) B[s] = lab[s] === best ? 1 : 0;
   fillHoles(B, w, hh);
-  const bld = tidy(simplify(trace(B, w, hh), pxm * 0.15), pxm * 0.6).map(c => [c[0] * G, c[1] * G]);
+  let bld = tidy(simplify(trace(B, w, hh), pxm * 0.15), pxm * 0.6).map(c => [c[0] * G, c[1] * G]);
+  bld = onLine(bld, d, img.W, img.H, Math.max(4, Math.round(pxm * G * 0.2)));   // 각 변을 실제 그려진 굵은 외곽선 중심에 맞춤
   // 대지: 건물에서 잉크가 아닌 칸으로 퍼짐 (최대 15m, 종이 끝에 닿으면 실패)
   const lim = pxm * 15, F = new Uint8Array(w * hh); let qh = 0, qt = 0, leak = false;
   const dist = new Float32Array(w * hh);
@@ -91,9 +92,32 @@ function detect(img, scale) {
     const L = new Uint8Array(w * hh); for (let s = 0; s < w * hh; s++) L[s] = F[s] ? 1 : 0;
     fillHoles(L, w, hh);
     lot = tidy(simplify(trace(L, w, hh), pxm * 0.2), pxm * 0.5).map(c => [c[0] * G, c[1] * G]);
+    lot = onLine(lot, d, img.W, img.H, Math.max(4, Math.round(pxm * G * 0.2)));
     if (area(lot) > area(bld) * 8) lot = null;
   }
   return { bld, lot, leak };
+}
+// 변마다 법선 방향 ±R px 안에서 잉크가 가장 길게 이어지는 줄(=그려진 선의 중심)로 평행이동한 뒤 이웃 변과 다시 교차
+function onLine(pts, d, W, H, R) {
+  if (!pts || pts.length < 3) return pts;
+  const ink = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H) return 0; const o = (y * W + x) * 4; return d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11 < 150 ? 1 : 0; };
+  const n = pts.length, lines = pts.map((a, i) => {
+    const b = pts[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 4) return { a, b, off: 0 };
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = -uy, ny = ux;
+    let best = 0, bs = -1, prof = [];
+    for (let o = -R; o <= R; o += 0.5) { let c = 0, k = 0; for (let t = L * 0.1; t <= L * 0.9; t += 1) { c += ink(a[0] + ux * t + nx * o, a[1] + uy * t + ny * o); k++; } prof.push([o, c / k]); }
+    const mx = Math.max(...prof.map(q => q[1]));
+    if (mx < 0.6) return { a, b, off: 0 };   // 뚜렷한 선이 없으면 그대로
+    // 최댓값 근처 띠의 가운데 = 선 두께 중심
+    const band = prof.filter(q => q[1] >= mx - 0.04); best = (band[0][0] + band[band.length - 1][0]) / 2;
+    return { a: [a[0] + nx * best, a[1] + ny * best], b: [b[0] + nx * best, b[1] + ny * best] };
+  });
+  return lines.map((l, i) => {
+    const p0 = lines[(i - 1 + n) % n], d1 = [p0.b[0] - p0.a[0], p0.b[1] - p0.a[1]], d2 = [l.b[0] - l.a[0], l.b[1] - l.a[1]], den = d1[0] * d2[1] - d1[1] * d2[0];
+    if (Math.abs(den) < 1e-3 * Math.hypot(...d1) * Math.hypot(...d2)) return [Math.round((p0.b[0] + l.a[0]) / 2), Math.round((p0.b[1] + l.a[1]) / 2)];
+    const t = ((l.a[0] - p0.a[0]) * d2[1] - (l.a[1] - p0.a[1]) * d2[0]) / den;
+    return [Math.round((p0.a[0] + d1[0] * t) * 10) / 10, Math.round((p0.a[1] + d1[1] * t) * 10) / 10];
+  });
 }
 // 네모 틀 닫힘(팽창 후 침식): 빗금 사이 작은 틈 메움
 function close_(M, w, hh, r) {
@@ -190,12 +214,11 @@ function align(lotM, target) {
   let bt = { r: 0, k: 1, dx: 0, dy: 0 }, bv = -1;
   for (let deg = -60; deg <= 60; deg += 2) { const t = { r: deg * Math.PI / 180, k: 1, dx: 0, dy: 0 }, v = iou(t); if (v > bv) { bv = v; bt = t; } }
   // 좌표별 다듬기
-  const steps = { r: [0.02, 0.005, 0.0015], k: [0.02, 0.005, 0.002], dx: [0.5, 0.15, 0.05], dy: [0.5, 0.15, 0.05] };
+  const steps = { r: [0.02, 0.005, 0.0015], dx: [0.5, 0.15, 0.05], dy: [0.5, 0.15, 0.05] };   // 회전·이동만 (크기는 절대 안 바꿈 → 면적 그대로)
   for (let lv = 0; lv < 3; lv++) for (let rep = 0; rep < 4; rep++) {
     let moved = false;
-    for (const key of ['r', 'dx', 'dy', 'k']) for (const sg of [1, -1]) {
+    for (const key of ['r', 'dx', 'dy']) for (const sg of [1, -1]) {
       const t = Object.assign({}, bt); t[key] += sg * steps[key][lv];
-      if (key === 'k' && Math.abs(t.k - 1) > 0.05) continue;
       const v = iou(t); if (v > bv + 1e-4) { bv = v; bt = t; moved = true; }
     }
     if (!moved) break;
@@ -214,17 +237,22 @@ function card(p) {
     body = `<div style="position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff">
       <svg id="hhsvg" viewBox="0 0 ${s.img.W} ${s.img.H}" style="display:block;width:100%;touch-action:none">
         <image href="${s.img.url}" x="0" y="0" width="${s.img.W}" height="${s.img.H}" opacity=".75"/>
-        ${poly(s.lot, '#2563eb', 'lot')}${poly(s.bld, '#dc2626', 'bld')}
+        ${poly(s.lot, '#2563eb', 'lot')}${poly(s.bld, '#dc2626', 'bld')}${(s.calPts || []).map(c => `<circle cx="${c[0]}" cy="${c[1]}" r="${r * 0.8}" fill="#16a34a"/>`).join('')}${s.calPts && s.calPts.length === 2 ? `<line x1="${s.calPts[0][0]}" y1="${s.calPts[0][1]}" x2="${s.calPts[1][0]}" y2="${s.calPts[1][1]}" stroke="#16a34a" stroke-width="${r * 0.4}"/>` : ''}
       </svg></div>
       <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
         ${chip('mode-bld', '건물선 편집', s.mode !== 'lot')}${chip('mode-lot', '대지경계 편집', s.mode === 'lot')}
         ${chip('redraw', s.draw ? '그리는 중 — 첫 점을 누르면 닫힘' : '직접 다시 그리기', s.draw)}
-        ${chip('auto', '자동 인식 다시', false)}
+        ${chip('auto', '자동 인식 다시', false)}${chip('cal', s.calMode ? '치수 양 끝 두 점을 누르세요' : '치수로 축척 맞추기', s.calMode)}
         <button class="btn" data-hh="apply">대지에 맞춰 적용</button>
       </div>
-      <p class="sample" style="margin:8px 0 0">빨간 선 = 건물(층별 빗금의 합), 파란 선 = 대지경계. 점을 끌어 옮기고, 선 위를 두 번 누르면 점이 생기고, 점을 두 번 누르면 지워집니다. ${s.msg ? '<b>' + h(s.msg) + '</b>' : ''}</p>`;
+      ${s.calPts && s.calPts.length === 2 ? `<div class="row" style="margin-top:8px;gap:6px;align-items:center">두 점 사이 치수 <input data-hh="calmm" placeholder="예: 17000" style="width:90px"> mm <button class="chip" data-hh="calok">맞춤</button></div>` : ''}
+      <p class="sample" style="margin:8px 0 0">${s.cal ? `축척 보정됨 (1m = ${r2(s.cal)}px). ` : ''}빨간 선 = 건물(층별 빗금의 합), 파란 선 = 대지경계. 점을 끌어 옮기고, 선 위를 두 번 누르면 점이 생기고, 점을 두 번 누르면 지워집니다. ${s.msg ? '<b>' + h(s.msg) + '</b>' : ''}</p>`;
   }
-  const done = tr ? `<p style="margin:0 0 10px;font-size:13.5px">적용됨 · 건물 ${r2(area(tr.pts))}㎡${tr.lotArea ? ` · 현황도 대지 ${r2(tr.lotArea)}㎡` : ''} · 지적 경계와 겹침 ${Math.round((tr.iou || 0) * 100)}% · 회전 ${r2(tr.rot || 0)}° · ${h(tr.file || '')} <button class="chip" data-hh="clear">지우고 지적도 건물선으로</button></p>` : '';
+  const T = p.bld && p.bld.title && p.bld.title[0], dif = (a, b) => b ? ` <span style="color:${Math.abs(a / b - 1) > 0.02 ? '#b45309' : 'var(--sub)'}">(${a >= b ? '+' : ''}${r2((a / b - 1) * 100)}%)</span>` : '';
+  const done = tr ? `<table class="kbt" style="margin:0 0 10px;font-size:13.5px"><tr><th></th><th>현황도에서 잰 값</th><th>공부상 면적</th></tr>
+    <tr><td>건축면적</td><td>${r2(area(tr.pts))}㎡${dif(area(tr.pts), T && +T.arch)}</td><td>${T && T.arch ? T.arch + '㎡ (건축물대장)' : '-'}</td></tr>
+    <tr><td>대지면적</td><td>${tr.lotArea ? r2(tr.lotArea) + '㎡' + dif(tr.lotArea, +p.area) : '-'}</td><td>${p.area ? p.area + '㎡ (토지대장)' : '-'}</td></tr></table>
+    <p class="sample" style="margin:0 0 10px">건물선은 현황도 크기·모양 그대로이고 지적 경계에 맞춰 위치와 방향(${r2(tr.rot || 0)}°)만 정했습니다 (겹침 ${Math.round((tr.iou || 0) * 100)}%). 차이가 2%를 넘으면 현황도 작도 오차이거나 점 위치를 확인할 부분입니다. ${tr.cal ? '축척은 치수로 보정했습니다.' : '축척은 종이 크기 기준입니다 — 치수로 보정하면 더 정확합니다.'} <button class="chip" data-hh="clear">지우고 지적도 건물선으로</button></p>` : '';
   return `<div class="card" data-hhdrop style="margin-top:14px"><div class="ttl"><h3>건축물현황도 불러오기</h3><a class="btn g" href="https://www.eais.go.kr/" target="_blank" rel="noopener">세움터 발급</a>
     <label class="btn g" style="cursor:pointer">파일 선택 (PDF·이미지)<input type="file" accept=".pdf,image/*" data-hh="file" style="display:none"></label></div>
     <p class="sample" style="margin:0 0 10px">세움터 민원24 → 건축물현황도(배치도) 발급 PDF를 이 칸에 끌어다 놓거나 파일 선택으로 넣으면 건물선과 대지경계를 읽어 지적 경계에 맞춰 기존 건물선으로 씁니다. 축척 1:<input data-hh="scale" value="${(s && s.scale) || 200}" style="width:52px"> · 캡처 이미지 종이 <select data-hh="paper"><option${(s && s.paper) === 'A3' ? '' : ' selected'}>A4</option><option${(s && s.paper) === 'A3' ? ' selected' : ''}>A3</option></select></p>
@@ -242,13 +270,14 @@ function redrawOnly(p) {
 }
 async function runAuto(p) {
   const s = ST[p.id]; if (!s || !s.img) return;
-  const r = detect(s.img, s.scale || 200);
+  const r = detect(s.img, s.cal ? s.img.pxPerMm * 1000 / s.cal : (s.scale || 200));
   if (!r) { s.msg = '건물 빗금을 찾지 못했습니다. "직접 다시 그리기"로 꼭짓점을 찍어 주세요.'; s.bld = []; s.lot = []; }
   else { s.bld = r.bld; s.lot = r.lot || []; s.msg = r.lot ? '' : '대지경계가 끊겨 있어 자동으로 못 읽었습니다. 대지경계 편집에서 직접 그려 주세요.'; }
 }
+const pxm = s => s.cal || s.img.pxPerMm * 1000 / (s.scale || 200);
 function apply(p) {
   const s = ST[p.id]; if (!s || !s.bld || s.bld.length < 3) { CTX.toast('건물선이 없습니다'); return; }
-  const k = s.img.pxPerMm * 1000 / (s.scale || 200);   // px / m
+  const k = pxm(s);   // px / m (치수 보정값 우선)
   const toM = pts => pts.map(c => [c[0] / k, -c[1] / k]);
   const bM = toM(s.bld), lM = s.lot && s.lot.length > 2 ? toM(s.lot) : null;
   let pts, iou = 0, rot = 0, lotPts = null;
@@ -261,10 +290,10 @@ function apply(p) {
     pts = bM.map(q => [q[0] - c0[0] + c1[0], q[1] - c0[1] + c1[1]]);
   }
   const t = p.bld && p.bld.title && p.bld.title[0];
-  p.bldTrace = { pts: pts.map(q => [r2(q[0]), r2(q[1])]), lot: lotPts && lotPts.map(q => [r2(q[0]), r2(q[1])]), lotArea: lM ? area(lM) : 0, iou, rot, file: s.file, at: new Date().toISOString(), up: t ? +t.up || 0 : 0, down: t ? +t.down || 0 : 0 };
+  p.bldTrace = { pts: pts.map(q => [r2(q[0]), r2(q[1])]), lot: lotPts && lotPts.map(q => [r2(q[0]), r2(q[1])]), bldArea: area(bM), lotArea: lM ? area(lM) : 0, iou, rot, cal: !!s.cal, file: s.file, at: new Date().toISOString(), up: t ? +t.up || 0 : 0, down: t ? +t.down || 0 : 0 };
   use(p);
   CTX.save(); CTX.route();
-  CTX.toast(`현황도 건물선 적용 (${r2(area(pts))}㎡${t && t.arch ? `, 대장 건축면적 ${t.arch}㎡` : ''})`);
+  CTX.toast(`현황도 건물선 적용 — 현황도 그대로 ${r2(area(bM))}㎡${t && t.arch ? ` (대장 건축면적 ${t.arch}㎡, 차이 ${r2((area(bM) / t.arch - 1) * 100)}%)` : ''}. 크기·모양은 바꾸지 않고 위치·방향만 맞췄습니다`);
 }
 // 대지 안 건물을 현황도 건물선으로 바꿔 끼움 (지적도 재조회 뒤에도 다시 불림)
 function use(p) {
@@ -299,15 +328,22 @@ function init(ctx) {
     const s = ST[p.id];
     if (el) {
       const a = el.dataset.hh;
-      if (a === 'file' || a === 'scale' || a === 'paper') return;
+      if (a === 'file' || a === 'scale' || a === 'paper' || a === 'calmm') return;
       if (a === 'clear') { delete p.bldTrace; if (p.bldPolys) p.bldPolys = p.bldPolys.filter(b => !b.tr); ctx.toast('현황도 건물선을 지웠습니다. 지적도 건물선은 다시 조회하면 돌아옵니다'); ctx.save(); ctx.route(); return; }
       if (!s) return;
       if (a === 'mode-bld') s.mode = 'bld';
       if (a === 'mode-lot') s.mode = 'lot';
       if (a === 'redraw') { s.draw = !s.draw; if (s.draw) s[s.mode === 'lot' ? 'lot' : 'bld'] = []; }
       if (a === 'auto') { runAuto(p); }
+      if (a === 'cal') { s.calMode = !s.calMode; s.calPts = []; s.draw = false; }
+      if (a === 'calok') { const mm = +(document.querySelector('[data-hh=calmm]') || {}).value; if (mm > 0 && s.calPts.length === 2) { s.cal = Math.hypot(s.calPts[1][0] - s.calPts[0][0], s.calPts[1][1] - s.calPts[0][1]) / (mm / 1000); ctx.toast(`축척 보정: ${mm}mm 기준`); } s.calPts = []; }
       if (a === 'apply') { apply(p); return; }
       ctx.route(); return;
+    }
+    if (s && s.calMode && e.target.closest('#hhsvg')) {
+      const c = svgPt(e); s.calPts.push(c);
+      if (s.calPts.length === 2) { const [a0, a1] = s.calPts; if (Math.abs(a1[1] - a0[1]) < Math.abs(a1[0] - a0[0]) * 0.05) a1[1] = a0[1]; else if (Math.abs(a1[0] - a0[0]) < Math.abs(a1[1] - a0[1]) * 0.05) a1[0] = a0[0]; s.calMode = false; ctx.route(); } else redrawOnly(p);
+      return;
     }
     if (s && s.draw && e.target.closest('#hhsvg')) {
       const key = s.mode === 'lot' ? 'lot' : 'bld', c = svgPt(e), arr = s[key];
