@@ -9,6 +9,8 @@ const day = s => (s && /^\d{8}$/.test(String(s).trim()) ? `${s.slice(0, 4)}.${s.
 
 const KINDS = ['신축', '증축', '개축', '재축', '이전', '대수선', '용도변경', '리모델링'];
 const existing = p => (p.kinds || []).some(k => k !== '신축');
+// 변경 후 용도: 세부 용도 id(새 방식) 또는 분류 이름(예전 저장값) → 별표1 분류 이름
+const toCat = (p, i) => { const v = (p.chg || {})[i]; if (!v) return ''; const u = g.DLS.uses && g.DLS.uses.byId(v); return u ? (u.no === '23의2' ? '교정 및 군사 시설' : u.cat) : v; };
 
 // 건축법 시행령 별표1 용도 (대장 용도코드 앞 두 자리 순서)
 const USE = ['', '단독주택', '공동주택', '제1종 근린생활시설', '제2종 근린생활시설', '문화 및 집회시설', '종교시설', '판매시설', '운수시설', '의료시설', '교육연구시설', '노유자시설', '수련시설', '운동시설', '업무시설', '숙박시설', '위락시설', '공장', '창고시설', '위험물 저장 및 처리 시설', '자동차 관련 시설', '동물 및 식물 관련 시설', '자원순환 관련 시설', '교정 및 군사 시설', '방송통신시설', '발전시설', '묘지 관련 시설', '관광 휴게시설', '장례시설', '야영장 시설'];
@@ -71,7 +73,7 @@ async function fetchReg(p, settings) {
     park: (+r.indrMechUtcnt || 0) + (+r.oudrMechUtcnt || 0) + (+r.indrAutoUtcnt || 0) + (+r.oudrAutoUtcnt || 0),
     pms: day(r.pmsDay), apr: day(r.useAprDay), quake: r.rserthqkDsgnApplyYn === '1' ? '적용' : r.rserthqkDsgnApplyYn === '0' ? '미적용' : '', addr: (r.newPlatPlc || r.platPlc || '').trim()
   });
-  const F = r => ({ pk: r.mgmBldrgstPk, dong: (r.dongNm || '').trim(), gb: r.flrGbCdNm, no: +r.flrNo || 0, name: (r.flrNoNm || '').trim() || `${r.flrGbCdNm === '지하' ? '지' : ''}${r.flrNo}층`, str: r.strctCdNm, use: r.mainPurpsCdNm, etc: (r.etcPurps || '').trim(), area: n1(r.area), law: useOfRow(r), main: r.mainAtchGbCdNm });
+  const F = r => ({ code: r.mainPurpsCd, pk: r.mgmBldrgstPk, dong: (r.dongNm || '').trim(), gb: r.flrGbCdNm, no: +r.flrNo || 0, name: (r.flrNoNm || '').trim() || `${r.flrGbCdNm === '지하' ? '지' : ''}${r.flrNo}층`, str: r.strctCdNm, use: r.mainPurpsCdNm, etc: (r.etcPurps || '').trim(), area: n1(r.area), law: useOfRow(r), main: r.mainAtchGbCdNm });
   const fl = floors.map(F).sort((x, y) => (x.gb === y.gb ? (x.gb === '지하' ? y.no - x.no : x.no - y.no) : x.gb === '지하' ? -1 : 1));
   p.bld = { date: new Date().toISOString().slice(0, 10), recap: recap.map(T), title: title.map(T), floors: fl };
   if (!p.chg) p.chg = {};
@@ -81,7 +83,7 @@ async function fetchReg(p, settings) {
 // ---------- 화면 ----------
 function kindFields(p) {
   const on = p.kinds || [];
-  return `<div class="f" style="margin-bottom:10px">건축구분<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${KINDS.map(k => `<button type="button" class="chip${on.includes(k) ? ' on' : ''}" data-kind="${k}" style="cursor:pointer;${on.includes(k) ? 'background:var(--acc);color:#0b1428;border-color:var(--acc)' : ''}">${k}</button>`).join('')}</div></div>`;
+  return `<div class="f" style="margin-bottom:10px">건축구분<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${KINDS.map(k => `<button type="button" class="chip${on.includes(k) ? ' on' : ''}" data-kind="${k}">${k}</button>`).join('')}</div></div>`;
 }
 const tbl = (head, rows) => `<div class="scroll"><table class="stack" style="margin-top:6px"><thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td data-l="${head[i].replace(/<[^>]+>/g, '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
@@ -104,15 +106,16 @@ function card(p, D) {
   // 층별 개요 + 용도변경
   const chg = kinds.includes('용도변경') || kinds.includes('리모델링');
   if (b.floors.length) {
-    const opts = (i, cur) => `<select class="fi" data-bz="${i}" style="min-width:170px;padding:6px 8px"><option value="">변경 없음</option>${TARGETS.map(u => `<option ${p.chg && p.chg[i] === u ? 'selected' : ''}>${h(u)}</option>`).join('')}</select>`;
+    const opts = (i, cur) => (g.DLS.uses ? g.DLS.uses.select(`data-bz="${i}"`, (p.chg || {})[i], '변경 없음') : '');
     const rows = b.floors.map((f, i) => {
-      const to = (p.chg || {})[i] || '', pr = procedure(f.law, to);
-      const base = [h(f.name), h(f.use) + (f.etc ? `<br><span style="color:var(--sub);font-size:12.5px">${h(f.etc)}</span>` : ''), h(f.law || '-') + (groupOf(f.law) ? `<br><span style="color:var(--sub);font-size:12.5px">${GROUPS[groupOf(f.law)]}</span>` : ''), fmt(f.area) + '㎡'];
+      const to = toCat(p, i), pr = procedure(f.law, to);
+      const fu = g.DLS.uses ? g.DLS.uses.fromRegister(f) : null, tip = fu ? g.DLS.uses.defOf(fu) : '';
+      const base = [h(f.name), `<span${tip ? ` data-tip="${h(tip)}"` : ''}>${h(f.use)}</span>` + (f.etc ? `<br><span style="color:var(--sub);font-size:12.5px">${h(f.etc)}</span>` : ''), h(f.law || '-') + (groupOf(f.law) ? `<br><span style="color:var(--sub);font-size:12.5px">${GROUPS[groupOf(f.law)]}</span>` : ''), fmt(f.area) + '㎡'];
       return chg ? base.concat([opts(i), pr.c ? `<b style="color:#f2c46b">${h(pr.t)}</b>` : h(pr.t)]) : base;
     });
     html += `<b style="font-size:14px;display:block;margin-top:16px">층별 개요${chg ? ' · 용도변경 검토' : ''}</b>${tbl(chg ? ['층', '대장 용도', '별표1 용도 · 시설군', '면적', '변경할 용도', '절차'] : ['층', '대장 용도', '별표1 용도 · 시설군', '면적'], rows)}`;
     if (chg) {
-      const changed = b.floors.map((f, i) => [f, (p.chg || {})[i]]).filter(([f, t]) => t && t !== f.law), sum = changed.reduce((s, [f]) => s + f.area, 0);
+      const changed = b.floors.map((f, i) => [f, toCat(p, i)]).filter(([f, t]) => t && t !== f.law), sum = changed.reduce((s, [f]) => s + f.area, 0);
       const up = changed.filter(([f, t]) => groupOf(t) && groupOf(f.law) && groupOf(t) < groupOf(f.law));
       html += `<div class="note${up.length ? ' w' : ''}" style="margin-top:12px">${changed.length ? `변경 바닥면적 합계 <b>${fmt(sum)}㎡</b> — ${up.length ? `<b>용도변경 허가</b> 대상 층 ${up.map(([f]) => h(f.name)).join(', ')}` : '허가 대상 없음(신고·기재변경)'}.
         ${sum >= 100 ? ' 100㎡ 이상이라 <b>사용승인 준용</b>(건축법 제19조 제5항).' : ''}${sum >= 500 ? ' 500㎡ 이상이라 <b>건축사 설계</b> 대상(같은 조 제6항, 허가 대상일 때).' : ''}
@@ -165,9 +168,10 @@ function floorsTable(p, D, print) {
   const chg = (p.kinds || []).some(k => /용도변경|리모델링/.test(k));
   const head = ['층', '구조', '대장 용도', '별표1 용도 · 시설군', '면적(㎡)'].concat(chg ? ['변경 후 용도', '절차'] : []);
   const rows = [...b.floors.map((f, i) => [f, i])].reverse().map(([f, i]) => {
-    const to = (p.chg || {})[i] || '', pr = procedure(f.law, to);
-    const r = [`<b>${h(f.name)}</b>`, h(f.str || ''), h(f.use) + (f.etc ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${h(f.etc)}</small>` : ''), h(f.law || '-') + (groupOf(f.law) ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${GROUPS[groupOf(f.law)]}</small>` : ''), fmt(f.area)];
-    return chg ? r.concat([to ? `<b>${h(to)}</b>` : '<span style="opacity:.6">변경 없음</span>', to && to !== f.law ? h(pr.t.replace(/\s*\(.*$/, '')) : '']) : r;
+    const to = toCat(p, i), pr = procedure(f.law, to), tu = g.DLS.uses ? g.DLS.uses.byId((p.chg || {})[i]) : null;
+    const fu = g.DLS.uses ? g.DLS.uses.fromRegister(f) : null, tip = fu ? g.DLS.uses.defOf(fu) : '';
+    const r = [`<b>${h(f.name)}</b>`, h(f.str || ''), `<span${tip ? ` data-tip="${h(tip)}"` : ''}>${h(f.use)}</span>` + (f.etc ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${h(f.etc)}</small>` : ''), h(f.law || '-') + (groupOf(f.law) ? `<br><small style="color:${print ? '#6b7280' : 'var(--sub)'}">${GROUPS[groupOf(f.law)]}</small>` : ''), fmt(f.area)];
+    return chg ? r.concat([to ? `<b>${h(tu ? g.DLS.uses.label(tu) : to)}</b>` : '<span style="opacity:.6">변경 없음</span>', to && to !== f.law ? h(pr.t.replace(/\s*\(.*$/, '')) : '']) : r;
   });
   const up = b.floors.filter(f => f.gb !== '지하').reduce((t, f) => t + f.area, 0), dn = b.floors.filter(f => f.gb === '지하').reduce((t, f) => t + f.area, 0);
   const tr = r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`;

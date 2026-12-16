@@ -22,7 +22,7 @@
 /* 밝은 화면에서는 어두운 바탕용 그림(단면·매스·다이어그램)을 반전해 밝게 */
 @media (prefers-color-scheme:light){.fig svg:not(.plan){filter:invert(1) hue-rotate(180deg) saturate(.7)}.logo.ci{filter:invert(1)}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic","Noto Sans KR",sans-serif;letter-spacing:-0.025em;font-stretch:90%;overflow-x:clip}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic","Noto Sans KR",sans-serif;letter-spacing:-0.04em;font-stretch:90%;overflow-x:clip}
 button,input,select{font:inherit;color:inherit}
 h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -59,6 +59,14 @@ main{padding:28px clamp(16px,3vw,40px) 60px;max-width:1280px;width:100%}
 .btn:focus-visible,.nav a:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .sample{font-size:12.5px;color:var(--sub);margin:-8px 0 14px}
 .chip{display:inline-block;font-size:12px;padding:3px 9px;border-radius:99px;background:var(--card2);color:var(--sub);white-space:nowrap}
+/* 그림 글자: em 은 그림 안 글자 크기 기준 */
+svg text{letter-spacing:-0.04em}
+/* 말풍선: 마우스를 올리면 건축법 시행령 별표1 용도 설명 */
+[data-tip]{position:relative;cursor:help;text-decoration:underline dotted var(--sub);text-underline-offset:3px}
+[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);z-index:30;width:min(420px,80vw);white-space:pre-line;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.55;font-weight:400;text-align:left;pointer-events:none}
+td[data-tip]{text-decoration:none}
+/* 평면 선택 버튼 (돌출·그림자 없음) */
+button{appearance:none;-webkit-appearance:none}button.chip,.pick{border:1px solid var(--line);background:transparent;color:var(--text);font-size:13.5px;padding:6px 13px;border-radius:99px;cursor:pointer;box-shadow:none}button.chip.on,.pick.on{background:var(--acc);border-color:var(--acc);color:var(--on)}button.chip:hover{border-color:var(--acc)}
 .chip.ok{color:var(--ok);background:var(--okbg)}.chip.chk{color:var(--chk);background:var(--chkbg)}.chip.no{color:var(--warn);background:var(--nobg)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--sub);font-weight:600;font-size:12.5px;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -72,7 +80,7 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 <aside class="side">
  <div class="brand"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><div class="wm"><b>디엘에스 기획설계</b><small>디엘에스건축사사무소</small></div></div>
  <nav class="nav" id="nav"></nav>
- <div class="foot">v2.5 · 자료는 이 기기에 저장</div>
+ <div class="foot">v2.9 · 자료는 이 기기에 저장</div>
 </aside>
 <div>
 <header class="top"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><b>디엘에스 기획설계</b></header>
@@ -104,7 +112,7 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 .pj{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:14px 4px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}
 .pj:hover{background:rgba(133,206,209,.05)}.pj b{font-size:15.5px}.pj small{color:var(--sub);grid-column:1}
 .prog{display:flex;gap:3px;margin-top:4px}.prog i{width:16px;height:5px;border-radius:3px;background:var(--card2)}.prog i.d{background:var(--acc)}
-.alt{cursor:pointer;transition:border-color .2s}.alt.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(133,206,209,.18)}
+.alt{cursor:pointer;transition:border-color .2s}.alt.on{border-color:var(--acc);box-shadow:none;outline:2px solid var(--acc);outline-offset:-1px}
 .alt .fig{min-height:190px}
 .gantt .r{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:10px;padding:7px 0;font-size:13.5px}
 .gantt .t{position:relative;height:20px;background:var(--card2);border-radius:6px}.gantt .t i{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--acc)}
@@ -132,7 +140,7 @@ button.alt{text-align:left;width:100%;display:block}
 .gantt small{color:var(--sub);font-size:11px}
 
 /* 건축주 보고서 (종이) */
-.paper{--text:#111827;--sub:#4b5563;--line:#d1d5db;--card:#fff;--card2:#f3f4f6;--acc:#1f5f63;background:#fff;color:#111827;border-radius:4px;padding:26px 30px 18px;box-shadow:0 1px 8px rgba(0,0,0,.35);aspect-ratio:297/210;display:flex;flex-direction:column;font-size:12.5px;line-height:1.55;overflow:hidden}
+.paper{letter-spacing:-0.04em;--text:#111827;--sub:#4b5563;--line:#d1d5db;--card:#fff;--card2:#f3f4f6;--acc:#1f5f63;background:#fff;color:#111827;border-radius:4px;padding:26px 30px 18px;box-shadow:0 1px 8px rgba(0,0,0,.35);aspect-ratio:297/210;display:flex;flex-direction:column;font-size:12.5px;line-height:1.55;overflow:hidden}
 .paper .pp{display:flex;align-items:baseline;gap:10px;border-bottom:1.5px solid #111827;padding-bottom:6px;margin-bottom:12px}.paper .pp b{font:700 18px "Archivo Black",sans-serif;color:#111827}.paper .pp h3{margin:0;font-size:17px;color:#111827}.paper .pp span{margin-left:auto;color:#6b7280;font-size:11px}
 .paper .pq{margin-top:auto;display:flex;justify-content:space-between;border-top:1px solid #d1d5db;padding-top:5px;color:#6b7280;font-size:10px}
 .paper .pgrid{display:grid;grid-template-columns:1fr 1.15fr;gap:18px;flex:1;min-height:0}.paper .p3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
@@ -185,25 +193,26 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 }
 </style>
 
-<script>window.DLS_VER='2.5';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
-<script src="js/rules.js?v=2.5"></script>
-<script src="js/calc.js?v=2.5"></script>
-<script src="js/export.js?v=2.5"></script>
-<script src="js/hwpx-base.js?v=2.5"></script>
-<script src="js/company.js?v=2.5"></script>
-<script src="js/kbc.js?v=2.5"></script>
+<script>window.DLS_VER='2.9';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
+<script src="js/rules.js?v=2.9"></script>
+<script src="js/calc.js?v=2.9"></script>
+<script src="js/export.js?v=2.9"></script>
+<script src="js/hwpx-base.js?v=2.9"></script>
+<script src="js/company.js?v=2.9"></script>
+<script src="js/kbc.js?v=2.9"></script>
 <script src="local/templates.js" onerror="this.remove()"></script>
-<script src="js/diagram.js?v=2.5"></script>
-<script src="js/report.js?v=2.5"></script>
+<script src="js/diagram.js?v=2.9"></script>
+<script src="js/report.js?v=2.9"></script>
 <script src="local/keys.js" onerror="this.remove()"></script>
-<script src="js/parcels.js?v=2.5"></script>
-<script src="js/sitegeo.js?v=2.5"></script>
-<script src="js/landinfo.js?v=2.5"></script>
-<script src="js/bldreg.js?v=2.5"></script>
-<script src="js/kbclaw.js?v=2.5"></script>
-<script src="js/site3d.js?v=2.5"></script>
-<script src="js/outsource.js?v=2.5"></script>
-<script src="js/folder.js?v=2.5"></script>
-<script src="js/app.js?v=2.5"></script>
+<script src="js/parcels.js?v=2.9"></script>
+<script src="js/sitegeo.js?v=2.9"></script>
+<script src="js/landinfo.js?v=2.9"></script>
+<script src="js/uses.js?v=2.9"></script>
+<script src="js/bldreg.js?v=2.9"></script>
+<script src="js/kbclaw.js?v=2.9"></script>
+<script src="js/site3d.js?v=2.9"></script>
+<script src="js/outsource.js?v=2.9"></script>
+<script src="js/folder.js?v=2.9"></script>
+<script src="js/app.js?v=2.9"></script>
 </body>
 </html>

@@ -39,7 +39,10 @@ function save() {
 const byId = id => db.projects.find(p => p.id === id);
 const current = () => byId(db.current) || db.projects[0];
 const calc = p => {
-  const alts = D.alts(p, db.settings), alt = alts[p.alt || 0];
+  const alts = D.alts(p, db.settings);
+  // 대수선·용도변경·리모델링(증축 없음)은 건축물대장 현황을 기준으로 법규·사업비 검토
+  const exOnly = D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p) && p.bld && p.bld.title.length && D.existingAlt;
+  const alt = exOnly ? D.existingAlt(p, db.settings) : alts[p.alt || 0];
   return { alts, alt, law: D.lawRows(p, alt), cost: D.costs(p, alt, db.settings), sch: D.schedule(p, alt) };
 };
 
@@ -198,7 +201,7 @@ function planSvg(p, a, label, theme) {
   ${rd.map(r => R(r.rect, `fill="${C.road}"`)).join('')}
   ${rp && rp.length ? `<path d="${rp.map(n => 'M' + P(n).split(' ').join(' L') + ' Z').join(' ')}" fill="${C.road}" fill-rule="evenodd" stroke="${C.roadLine}" stroke-width=".8" ${line}/>` : ''}
   ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.nb}" stroke-width=".8" ${line}/>`).join('')}</g>
-  ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => tx(v[0] - p.fit.x, v[1] - p.fit.y, `${+p['road' + k]}m 도로`, `fill="${C.txt2}"`)).join('') : rd.map(r => tx((r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2, h(r.label), `fill="${C.txt2}"`)).join('')}
+  ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => { const X0 = v[0] - p.fit.x, Y0 = v[1] - p.fit.y; return tx(X0, Y0, `${+p['road' + k]}m 도로`, `fill="${C.txt2}"${/E|W/.test(k) ? ` transform="rotate(-90 ${X0} ${Y(Y0)})"` : ''}`); }).join('') : rd.map(r => tx((r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2, h(r.label), `fill="${C.txt2}"`)).join('')}
   <polygon points="${P(site)}" fill="none" stroke="${C.site}" stroke-width="1.6" stroke-dasharray="10 3 2 3" ${line}/>
   ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
   ${(() => {
@@ -805,13 +808,14 @@ document.addEventListener('change', e => {
 PAGES.outs = () => (D.outs ? D.outs.page() : '');
 { const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
-{ const _scale = S.scale; S.scale = (p, c) => (D.bldreg && D.bldreg.existing(p) ? D.bldreg.scaleCard(p, D) + (D.bldreg.grows(p) ? _scale(p, c) : '') : _scale(p, c)); }
-{ const _law = S.law; S.law = (p, c) => _law(p, c) + (D.kbclaw ? D.kbclaw.card(p, c.alt) : ''); }
+{ const _scale = S.scale; S.scale = (p, c) => (D.bldreg && D.bldreg.existing(p) ? D.bldreg.scaleCard(p, D) + (D.bldreg.grows(p) ? _scale(p, c) : '') : _scale(p, c)) + (D.uses ? D.uses.card(p, c.alt, () => loadLaw().then(() => route())) : ''); }
+{ const _law = S.law; S.law = (p, c) => _law(p, c) + (D.uses ? D.uses.card(p, c.alt, () => loadLaw().then(() => route())) : '') + (D.kbclaw ? D.kbclaw.card(p, c.alt) : ''); }
 { const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
 if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
 if (D.folder) D.folder.init({ route, toast, save, current });
 if (D.parcels) D.parcels.init({ route, save, current });
 if (D.kbclaw) D.kbclaw.init({ route, save, current });
+if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
 window.addEventListener('hashchange', route);
 route();

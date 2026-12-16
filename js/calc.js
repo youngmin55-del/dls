@@ -247,6 +247,9 @@ function buildAltN(p, i, nMax) {
   }
   floors.forEach((fl, k) => {
     fl.use = k === 0 ? p.use1 : (k === floors.length - 1 && floors.length > 1 ? p.useTop : p.use2);
+    // 층별 세부 용도(건축법 시행령 별표1)를 고른 경우: 집계 용도는 그 분류로
+    const u = p.floorUse && p.floorUse[fl.f] && g.DLS.uses ? g.DLS.uses.byId(p.floorUse[fl.f]) : null;
+    if (u) { fl.use = u.coarse; fl.useD = u.id; }
   });
   const ba = floors.length ? Math.floor(Math.max(sumArea(foot), ...floors.map(f => f.area)) * 10 + 1e-6) / 10 : 0;
   const gfa = r1(floors.reduce((a, f) => a + f.area, 0));
@@ -302,7 +305,44 @@ function alts(p, settings) {
 
 function landscapeRate(area, gfa, zone) {
   if (area < 200 || /녹지/.test(zone || '')) return 0; // 200㎡ 미만·녹지지역은 제외 (건축법 제42조, 시행령 제27조)
-  return gfa < 1000 ? 5 : gfa < 2000 ? 10 : 15;
+  return gfa < 1000 ? 5 : gfa < 2000 ? 10 : 15;   // 부산 건축조례 제25조①
+}
+// 조경 적용 여부: 건축(신축·증축·개축·재축·이전)은 적용, 대수선만은 '건축'이 아니어서 대상 아님,
+// 용도변경은 허가·신고 대상일 때 법 제19조⑦로 제42조 준용 (같은 시설군 기재변경은 준용 대상 아님)
+function landscapeCase(p, alt) {
+  const k = p.kinds || [], build = !k.length || k.some(x => /신축|증축|개축|재축|이전/.test(x));
+  const chgPermit = alt && alt.chgProc && alt.chgProc.some(t => /^허가|^신고/.test(t));
+  if (build) return { rate: landscapeRate(+p.area, alt.gfa, p.zone), why: '' };
+  if (chgPermit) return { rate: landscapeRate(+p.area, alt.gfa, p.zone), why: '용도변경 허가·신고 — 건축법 제19조⑦로 제42조 준용 (기존 건축물 연면적 기준)' };
+  return { rate: 0, why: k.includes('용도변경') ? '같은 시설군 안 용도변경(기재내용 변경) — 조경 준용 대상 아님' : '대수선은 건축법상 "건축"이 아니어서 조경 대상 아님 (법 제42조)' };
+}
+// 기존 건축물(대수선·용도변경·리모델링) 검토용: 건축물대장으로 대안 대신 쓰는 '현황+변경' 안
+function existingAlt(p, settings) {
+  const b = p.bld, U = g.DLS.uses, B = g.DLS.bldreg;
+  const t = b.title.filter(x => x.main !== '부속건축물'), area = +p.area || 0, z = zoneLimit(p.zone, p.area);
+  const arch = t.reduce((a, x) => a + x.arch, 0), tot = t.reduce((a, x) => a + x.tot, 0), far = t.reduce((a, x) => a + (x.far || x.tot), 0);
+  const chgProc = [];
+  let h = 0;
+  const floors = b.floors.map((f, i) => ({ f, i })).filter(x => x.f.gb !== '지하').sort((x, y) => x.f.no - y.f.no).map(({ f, i }, k) => {
+    const to = U && U.byId((p.chg || {})[i]), cur = U && U.fromRegister(f), u = to || cur;
+    if (to && B) chgProc.push(B.procedure(f.law, to.no === '23의2' ? '교정 및 군사 시설' : to.cat).t);
+    const fh = 3.3; const fl = { f: f.no, rects: [], area: f.area, z0: h, z1: h + fh, use: u ? u.coarse : '근린생활시설', useD: u ? u.id : '' }; h += fh; return fl;
+  });
+  const top = t[0] || {};
+  // 지하층 용도(층수에는 안 들어가지만 용도 검토에는 포함)
+  const under = b.floors.map((f, i) => ({ f, i })).filter(x => x.f.gb === '지하').map(({ f, i }) => { const to = U && U.byId((p.chg || {})[i]), cur = U && U.fromRegister(f); if (to && B) chgProc.push(B.procedure(f.law, to.no === '23의2' ? '교정 및 군사 시설' : to.cat).t); const u = to || cur; return { name: f.name, area: f.area, useD: u ? u.id : '', use: u ? u.coarse : '근린생활시설' }; });
+  const alt = { under, i: 0, name: '기존 건축물 (건축물대장)', desc: (p.kinds || []).join('·'), foot: [], floors, env: envelope(p), height: r1(top.ht || h), ba: r1(arch), gfa: r1(tot), bcr: area ? r1(arch / area * 100) : 0, far: area ? r1(far / area * 100) : 0, maxBcr: z[0], maxFar: z[1], pilotiArea: 0, existing: true, chgProc };
+  alt.parking = parking(p, Object.assign({}, alt, { floors: alt.floors.concat(under) }), settings);   // 지하층 면적도 부설주차장 산정에 포함
+  // 용도변경 주차: 주차장법 시행령 제6조④ — 변경 전·후 대수 차이만큼 추가, 단 사용승인 5년 경과·연면적 1천㎡ 미만 등은 면제
+  if (b.floors.some((f, i) => (p.chg || {})[i])) {
+    const before = b.floors.map(f => { const u = U && U.fromRegister(f); return { area: f.area, use: u ? u.coarse : '근린생활시설' }; });
+    const after = b.floors.map((f, i) => { const u = (U && U.byId((p.chg || {})[i])) || (U && U.fromRegister(f)); return { area: f.area, use: u ? u.coarse : '근린생활시설', useD: u ? u.id : '' }; });
+    const nb = parking(p, Object.assign({}, alt, { floors: before }), settings).need, na = parking(p, Object.assign({}, alt, { floors: after }), settings).need;
+    const yrs = top.apr ? (Date.now() - new Date(top.apr.replace(/\./g, '-')).getTime()) / 3.156e10 : 0;
+    const heavy = after.some(f => /^(5-1|5-2|5-3|16-|2-3|1-3)/.test(f.useD || ''));
+    alt.parkChg = { before: nb, after: na, add: Math.max(0, na - nb), exempt: yrs >= 5 && tot < 1000 && !heavy, yrs: Math.floor(yrs) };
+  }
+  return alt;
 }
 
 // 법규검토표: [구분, 조항, 항목, 기준·계획, 판정(ok|chk|no)]
@@ -313,7 +353,12 @@ function lawRows(p, alt) {
   add('국토계획법', '제36조', '용도지역', p.zone + ' (토지이용계획확인서 대조)', p.zoneSrc === 'vworld' ? 'ok' : 'chk');
   const uses = [...new Set(alt.floors.map(f => f.use))];
   const per = uses.map(u => [u, ...R.permit(p.zone, u)]);
-  add('국토계획법·조례', '시행령 제71조, 조례 제30조', '건축제한(허용용도)', per.map(x => `${x[0]}: ${x[1] === 'ok' ? '가능' : x[1] === 'no' ? '불가' : '조건부 — ' + x[2]}`).join(' / ') || '-', per.some(x => x[1] === 'no') ? 'no' : per.every(x => x[1] === 'ok') ? 'ok' : 'chk');
+  // 세부 용도(건축법 시행령 별표1)가 정해졌고 법령 원문이 있으면 원문 판정으로
+  const UU = g.DLS.uses, LAW = g.DLS_LAW, det = UU && LAW ? [...new Map(alt.floors.concat(alt.under || []).filter(f => f.useD).map(f => [f.useD, UU.byId(f.useD)])).values()].filter(Boolean) : [];
+  if (det.length) {
+    const js = det.map(u => [u, UU.judge(LAW, p.zone, u)]);
+    add('국토계획법·조례', '시행령 제71조 별표, 부산 도시계획 조례 제30조 별표', '건축제한(허용용도)', js.map(([u, j]) => `${u.name}: ${j.st === 'y' ? '가능' : j.st === 'n' ? '불가' : '조건부'} (${j.why})`).join(' / '), js.some(([, j]) => j.st === 'n') ? 'no' : js.every(([, j]) => j.st === 'y') ? 'ok' : 'chk');
+  } else add('국토계획법·조례', '시행령 제71조, 조례 제30조', '건축제한(허용용도)', per.map(x => `${x[0]}: ${x[1] === 'ok' ? '가능' : x[1] === 'no' ? '불가' : '조건부 — ' + x[2]}`).join(' / ') || '-', per.some(x => x[1] === 'no') ? 'no' : per.every(x => x[1] === 'ok') ? 'ok' : 'chk');
   if (pl.allow || pl.ban) add('지구단위계획', '지침', '허용·불허 용도', [pl.allow && '허용: ' + pl.allow, pl.ban && '불허: ' + pl.ban].filter(Boolean).join(' / '), 'chk');
   add('국토계획법·조례', '조례 제49조', '건폐율', `${alt.maxBcr}% 이하 (계획 ${alt.bcr}%)${planNote('bcr')}`, alt.bcr <= alt.maxBcr + 0.05 ? 'ok' : 'no');
   add('국토계획법·조례', '조례 제50조', '용적률', `${alt.maxFar}% 이하 (계획 ${alt.far}%)${planNote('far')}`, alt.far <= alt.maxFar + 0.05 ? 'ok' : 'no');
@@ -325,16 +370,22 @@ function lawRows(p, alt) {
   add('건축법·조례', '법 제61조①, 조례 제43조', '정북 일조', !sunApplies(p.zone) ? '전용·일반주거지역 아님 (적용 제외)' : p.sunSkip ? '정북 인접대지 예외 적용 — 근거 확인 (법 제61조① 단서, 시행령 제86조②)' : (p.sunRule === 'relaxed' ? '10m 이하 1.5m, 17m 이하 5m, 초과 1/2 — 부산시 조례 개정 여부 확인' : '10m 이하 1.5m, 초과 1/2 (부산 조례). 법 개정(2026.11.12) 완화는 조례 개정 확인') + ` · 최고 ${alt.height}m`, !sunApplies(p.zone) ? 'ok' : 'chk');
   add('건축조례', '제39조의2 별표4', '대지 안의 공지', /전용주거/.test(p.zone) ? '전용주거지역: 인접대지경계선 1m 이상' : '근린생활·업무·단독·다가구는 별표4 대상 아님 (민법 제242조 0.5m)' + (uses.includes('숙박시설') && alt.gfa >= 1000 ? ' / 숙박(일반숙박 제외) 1,000㎡ 이상은 건축선 3m·인접 1.5m' : ''), uses.includes('숙박시설') ? 'chk' : 'ok');
   if (pnum(p, 'front') || pnum(p, 'side')) add('지구단위계획', '지침', '건축한계선', `건축선 ${pnum(p, 'front')}m, 인접대지 ${pnum(p, 'side')}m 반영`, 'chk');
-  const lr = landscapeRate(area, alt.gfa, p.zone);
-  add('건축법·조례', '조례 제25조', '대지의 조경', lr ? `대지면적의 ${lr}% 이상 (${r1(area * lr / 100)}㎡)` : '대상 아님 (200㎡ 미만 또는 녹지지역)', lr ? 'chk' : 'ok');
+  const lc = landscapeCase(p, alt), lr = lc.rate;
+  add('건축법·조례', '법 제42조, 조례 제25조', '대지의 조경', lr ? `대지면적의 ${lr}% 이상 (${r1(area * lr / 100)}㎡, 연면적 ${alt.gfa}㎡ 기준)${lc.why ? ' — ' + lc.why : ''}` : (lc.why || '대상 아님 (200㎡ 미만 또는 녹지지역)'), lr ? 'chk' : 'ok');
   const pk = alt.parking;
-  add('주차장조례', '제14조 별표7', '부설주차장', `필요 ${pk.need}대 / 배치 가능(개략) ${pk.cap}대` + (pk.house ? ` · 다가구 ${pk.house.units}세대×${pk.house.each}㎡${pk.house.assumed ? '(가정값 — 세대수 입력 필요)' : ''}` : ''), pk.cap < pk.need ? 'no' : pk.house && pk.house.assumed ? 'chk' : 'ok');
+  const pc = alt.parkChg;
+  if (pc) add('주차장법 시행령', '제6조④, 부산 주차장 조례 별표7', '부설주차장 (용도변경)', `변경 전 ${pc.before}대 → 변경 후 ${pc.after}대, 차이 ${pc.add}대` + (pc.exempt ? ` — 사용승인 ${pc.yrs}년 경과·연면적 1천㎡ 미만이라 추가 확보 면제 (제6조④1호, 공연장·집회장·관람장·위락·다세대·다가구로 변경 시 제외)` : pc.add ? ' 추가 확보 필요' : ''), pc.exempt || !pc.add ? 'ok' : 'chk');
+  else add('주차장조례', '제14조 별표7', '부설주차장', `필요 ${pk.need}대 / 배치 가능(개략) ${pk.cap}대` + (pk.house ? ` · 다가구 ${pk.house.units}세대×${pk.house.each}㎡${pk.house.assumed ? '(가정값 — 세대수 입력 필요)' : ''}` : ''), pk.cap < pk.need ? 'no' : pk.house && pk.house.assumed ? 'chk' : 'ok');
   if (pk.accessible) add('주차장조례', '제16조', '장애인 전용주차', `${pk.accessible}대 이상 (3%)`, 'chk');
   if (pk.house) {
     const fl = alt.floors.filter(f => f.use === '다가구주택'), a = fl.reduce((t, f) => t + f.area, 0);
     add('건축법시행령', '별표1 제1호다목', '다가구주택 요건', `주택 층수 ${fl.length}층(4층 이하), 바닥면적 ${r1(a)}㎡(1,000㎡ 미만), ${pk.house.units}세대(19세대 이하)`, fl.length <= 4 && a < 1000 && pk.house.units <= 19 ? 'ok' : 'no');
   }
-  add('건축법', '제11·14조', '허가·신고', alt.gfa < 100 ? '신고 대상 가능' : '건축허가 (규모·지역에 따라 신고)', 'chk');
+  if (alt.existing) {
+    const k = p.kinds || [], proc = alt.chgProc || [];
+    if (k.includes('대수선') || k.includes('리모델링')) add('건축법', '제11조, 제14조①4호, 시행령 제11조③', '대수선 허가·신고', `연면적 200㎡ 미만이고 3층 미만이면 신고, 그 밖은 대수선 허가 (현황 연면적 ${alt.gfa}㎡, 지상 ${alt.floors.length}층 → ${alt.gfa < 200 && alt.floors.length < 3 ? '신고 가능' : '허가'})`, 'chk');
+    if (k.includes('용도변경') || k.includes('리모델링')) add('건축법', '제19조', '용도변경 허가·신고', proc.length ? [...new Set(proc)].join(' / ') : '변경할 용도를 층별로 선택하세요', proc.some(t => /^허가/.test(t)) ? 'chk' : 'ok');
+  } else add('건축법', '제11·14조', '허가·신고', alt.gfa < 100 ? '신고 대상 가능' : '건축허가 (규모·지역에 따라 신고)', 'chk');
   add('건축법', '제25조', '공사감리', '감리자 지정 대상 여부 확인', 'chk');
   add('건축법', '제49조', '피난·계단', alt.floors.length >= 5 ? '5층 이상: 피난계단 검토' : '직통계단·보행거리 검토', 'chk');
   add('건축법', '제64조', '승강기', alt.floors.length >= 6 && alt.gfa >= 2000 ? '설치 대상' : '의무 대상 아님 (6층·2,000㎡ 기준)', 'ok');
@@ -391,5 +442,5 @@ function schedule(p, alt) {
   return { rows, total: r1(t) };
 }
 
-g.DLS = Object.assign(g.DLS || {}, { EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
+g.DLS = Object.assign(g.DLS || {}, { existingAlt, landscapeCase, EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
 })(typeof window !== 'undefined' ? window : globalThis);
