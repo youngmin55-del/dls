@@ -124,6 +124,7 @@ async function analyze(p, ring, q, jsonp) {
     const cx = pts.reduce((t, c) => t + c[0], 0) / pts.length, cy = pts.reduce((t, c) => t + c[1], 0) / pts.length;
     return { pts, up: +pr.gro_flo_co || 0, down: +pr.und_flo_co || 0, name: (pr.bld_nm || pr.buld_nm || '').trim(), on: inn >= 0.5 || pip(cx, cy, site) };
   }).filter(b => b.pts.length > 2);
+  if (g.DLS.hyeonhwang && p.bldTrace) g.DLS.hyeonhwang.use(p);   // 세움터 현황도로 바꿔 둔 건물선 유지
   const roads = [], nbr = [];
   const sx = site.map(c => c[0]), sy = site.map(c => c[1]);
   const W0 = Math.min(...sx) - pad, W1 = Math.max(...sx) + pad, H0 = Math.min(...sy) - pad, H1 = Math.max(...sy) + pad;

@@ -845,13 +845,14 @@ PAGES.outs = () => (D.outs ? D.outs.page() : '');
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
 { const _scale = S.scale; S.scale = (p, c) => (D.bldreg && D.bldreg.existing(p) ? D.bldreg.scaleCard(p, D) + (D.bldreg.grows(p) ? _scale(p, c) : '') : _scale(p, c)) + (D.uses ? D.uses.card(p, c.alt, () => loadLaw().then(() => route())) : ''); }
 { const _law = S.law; S.law = (p, c) => _law(p, c) + (D.uses ? D.uses.card(p, c.alt, () => loadLaw().then(() => route())) : '') + (D.kbclaw ? D.kbclaw.card(p, c.alt) : ''); }
-{ const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
+{ const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.hyeonhwang && D.bldreg && D.bldreg.existing(p) ? D.hyeonhwang.card(p) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
 if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
 if (D.folder) D.folder.init({ route, toast, save, current });
 if (D.parcels) D.parcels.init({ route, save, current });
 if (D.kbclaw) D.kbclaw.init({ route, save, current });
 if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
+if (D.hyeonhwang) D.hyeonhwang.init({ route, save, current, toast });
 window.addEventListener('hashchange', route);
 route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

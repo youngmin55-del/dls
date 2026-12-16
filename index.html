@@ -80,7 +80,7 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 <aside class="side">
  <div class="brand"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><div class="wm"><b>디엘에스 기획설계</b><small>디엘에스건축사사무소</small></div></div>
  <nav class="nav" id="nav"></nav>
- <div class="foot">v3.0 · 자료는 이 기기에 저장</div>
+ <div class="foot">v3.1 · 자료는 이 기기에 저장</div>
 </aside>
 <div>
 <header class="top"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><b>디엘에스 기획설계</b></header>
@@ -193,26 +193,27 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 }
 </style>
 
-<script>window.DLS_VER='3.0';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
-<script src="js/rules.js?v=3.0"></script>
-<script src="js/calc.js?v=3.0"></script>
-<script src="js/export.js?v=3.0"></script>
-<script src="js/hwpx-base.js?v=3.0"></script>
-<script src="js/company.js?v=3.0"></script>
-<script src="js/kbc.js?v=3.0"></script>
+<script>window.DLS_VER='3.1';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
+<script src="js/rules.js?v=3.1"></script>
+<script src="js/calc.js?v=3.1"></script>
+<script src="js/export.js?v=3.1"></script>
+<script src="js/hwpx-base.js?v=3.1"></script>
+<script src="js/company.js?v=3.1"></script>
+<script src="js/kbc.js?v=3.1"></script>
 <script src="local/templates.js" onerror="this.remove()"></script>
-<script src="js/diagram.js?v=3.0"></script>
-<script src="js/report.js?v=3.0"></script>
+<script src="js/diagram.js?v=3.1"></script>
+<script src="js/report.js?v=3.1"></script>
 <script src="local/keys.js" onerror="this.remove()"></script>
-<script src="js/parcels.js?v=3.0"></script>
-<script src="js/sitegeo.js?v=3.0"></script>
-<script src="js/landinfo.js?v=3.0"></script>
-<script src="js/uses.js?v=3.0"></script>
-<script src="js/bldreg.js?v=3.0"></script>
-<script src="js/kbclaw.js?v=3.0"></script>
-<script src="js/site3d.js?v=3.0"></script>
-<script src="js/outsource.js?v=3.0"></script>
-<script src="js/folder.js?v=3.0"></script>
-<script src="js/app.js?v=3.0"></script>
+<script src="js/parcels.js?v=3.1"></script>
+<script src="js/sitegeo.js?v=3.1"></script>
+<script src="js/landinfo.js?v=3.1"></script>
+<script src="js/uses.js?v=3.1"></script>
+<script src="js/bldreg.js?v=3.1"></script>
+<script src="js/hyeonhwang.js?v=3.1"></script>
+<script src="js/kbclaw.js?v=3.1"></script>
+<script src="js/site3d.js?v=3.1"></script>
+<script src="js/outsource.js?v=3.1"></script>
+<script src="js/folder.js?v=3.1"></script>
+<script src="js/app.js?v=3.1"></script>
 </body>
 </html>
