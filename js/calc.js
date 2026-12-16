@@ -19,6 +19,17 @@ const ZONE_SRC = '부산광역시 도시계획 조례 제49·50조 (2026.4.8 시
 const sunApplies = z => /전용주거|일반주거/.test(z);
 const sunOn = p => sunApplies(p.zone) && !p.sunSkip;
 const pnum = (p, k) => +((p.plan || {})[k]) || 0; // 지구단위계획 지침 값
+// 대지 안의 공지 (건축법 시행령 제80조의2, 부산 건축조례 제39조의2 별표4) + 민법 제242조 0.5m
+// 숙박(일반숙박 제외) 1,000㎡ 이상은 건축선 3m·인접대지 1.5m(상업지역 인접 제외) — 연면적 한도로 판단
+function setbacks(p) {
+  let front = Math.max(+p.front || 0, pnum(p, 'front')), side = Math.max(+p.side || 0, pnum(p, 'side'), g.DLS.rules.sideMin(p.zone));
+  const uses = [p.use1, p.use2, p.useTop];
+  if (uses.includes('숙박시설')) {
+    const lim = zoneLimit(p.zone, p.area), fa = (+p.area || 0) * (pnum(p, 'far') || lim[1]) / 100;
+    if (fa >= 1000) { front = Math.max(front, 3); if (!/상업/.test(p.zone)) side = Math.max(side, 1.5); }
+  }
+  return { front, side };
+}
 // 정북 일조. busan: 부산 건축조례 제43조(10m 이하 1.5m, 초과 1/2) — 건축법 제61조①(2026.11.12) 범위 안
 // relaxed: 법 제61조① 하한(10m 이하 1.5m, 17m 이하 5m, 초과 1/2) — 조례가 개정된 경우
 const sunSetback = (h, rule) => h <= 10 + 1e-9 ? 1.5 : rule === 'relaxed' && h <= 17 + 1e-9 ? 5 : h / 2;
@@ -73,7 +84,7 @@ function siteRect(p) {
 
 function envelope(p) {
   const s = siteRect(p);
-  const front = Math.max(+p.front || 0, pnum(p, 'front')), side = Math.max(+p.side || 0, pnum(p, 'side'), g.DLS.rules.sideMin(p.zone));
+  const { front, side } = setbacks(p);
   const set = road => road > 0 ? front : side;
   return { s, x0: set(+p.roadW), x1: s.w - set(+p.roadE), y0: set(+p.roadS), y1: s.d - set(+p.roadN) };
 }
@@ -112,7 +123,7 @@ function polyCells(p) {
   if (!p.fit || !p.polygon || p.polygon.length < 3 || !g.DLS.sitegeo) return null;
   const poly = g.DLS.sitegeo.shift(p, [p.polygon])[0];
   const roads = p.roadPolys && p.roadPolys.length ? g.DLS.sitegeo.shift(p, p.roadPolys) : [];
-  const front = Math.max(+p.front || 0, pnum(p, 'front')), side = Math.max(+p.side || 0, pnum(p, 'side'), g.DLS.rules.sideMin(p.zone));
+  const { front, side } = setbacks(p);
   const key = JSON.stringify([poly, roads.length, front, side, +p.roadN || 0]);
   if (_pf.k === key) return _pf.v;
   const n = poly.length;
