@@ -172,15 +172,28 @@ async function build(p, settings, opts, progress) {
   const cen = pts => [pts.reduce((t, c) => t + c[0], 0) / pts.length, pts.reduce((t, c) => t + c[1], 0) / pts.length];
   const sitePnus = p.pnus && p.pnus.length ? p.pnus : [site && site.properties.pnu];
 
-  const PAR = [], ROAD = [];
+  const PAR = [], ROAD = [], ROADC = [];
   let sitePts = null;
   parcels.forEach(ft => {
     const ring = outer(ft.geometry); if (!ring) return;
     const pts = ringLocal(ring); if (pts.length < 3) return;
-    const [x, y] = cen(pts); if (!inside(x, y)) return;
+    const [x, y] = cen(pts); if (!inside(x, y) && !/도$/.test(ft.properties.jibun || '')) return;
     const z3 = pts.map(c => [f1(c[0]), f1(c[1]), f1(zAt(c[0], c[1]) + 0.05)]);
     if (sitePnus.includes(ft.properties.pnu)) { if (!O) sitePts = z3; }
-    else (/도$/.test(ft.properties.jibun || '') ? ROAD : PAR).push(z3);
+    else if (/도$/.test(ft.properties.jibun || '')) {
+      // 큰 도로 필지는 블록들이 구멍으로 들어 있다: 구멍 경계선도 그린다
+      const g = ft.geometry, polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+      const z = c => [f1(c[0]), f1(c[1]), f1(zAt(c[0], c[1]) + 0.05)];
+      polys.forEach(pl => pl.forEach(rg => {
+        const q = ringLocal(rg); if (q.length < 3) return;
+        const inn = q.map(c => inside(c[0], c[1]));
+        if (inn.every(Boolean)) { ROAD.push(q.map(z)); return; }
+        // 반경 밖으로 나가는 고리는 안쪽 구간만 열린 선으로
+        let ch = [];
+        q.concat([q[0]]).forEach((c, k) => { if (inn[k % q.length]) ch.push(z(c)); else { if (ch.length > 1) ROADC.push(ch); ch = []; } });
+        if (ch.length > 1) ROADC.push(ch);
+      }));
+    } else PAR.push(z3);
   });
   if (O) sitePts = loc0.map(c => { const x = c[0] - minX - fx, y = c[1] - minY - fy; return [f1(x), f1(y), f1(zAt(x, y) + 0.05)]; });
   const BLD = [], ONSITE = [];
@@ -200,7 +213,7 @@ async function build(p, settings, opts, progress) {
   const CL = step ? [] : contours(Z, nx, ny, cell, gx0, gy0, levels);
 
   const title = `${p.name || p.addr} 반경${R}m`;
-  return { rb: ruby({ title, addr: p.addr, R, IV, step, cell, nx, ny, gx0, gy0, Z, Q, sx, sy, h0, PAR, ROAD, sitePts, BLD, ONSITE, CL, zmin }), stats: { parcels: PAR.length + ROAD.length, buildings: BLD.length, h0: Math.round(h0 * 10) / 10, zmin: Math.round(zmin), zmax: Math.round(zmax) } };
+  return { rb: ruby({ title, addr: p.addr, R, IV, step, cell, nx, ny, gx0, gy0, Z, Q, sx, sy, h0, PAR, ROAD, ROADC, sitePts, BLD, ONSITE, CL, zmin }), stats: { parcels: PAR.length + ROAD.length, buildings: BLD.length, h0: Math.round(h0 * 10) / 10, zmin: Math.round(zmin), zmax: Math.round(zmax) } };
 }
 
 function pip(x, y, poly) {
@@ -294,7 +307,9 @@ function ruby(d) {
     `PAR = ${J(d.PAR)}`, `ROAD = ${J(d.ROAD)}`,
     'drw = lambda { |name, tag, list| g = root.entities.add_group; g.name = name; g.layer = layer.call(tag); list.each { |pts| g.entities.add_edges((pts + [pts[0]]).map { |a| P.call(a) }) rescue nil }; g }',
     'drw.call("지적", "DLS_지적", PAR)',
-    'drw.call("지적 (도로)", "DLS_지적_도로", ROAD)',
+    'rg = drw.call("지적 (도로)", "DLS_지적_도로", ROAD)',
+    `ROADC = ${J(d.ROADC || [])}`,
+    'ROADC.each { |pts| rg.entities.add_edges(pts.map { |a| P.call(a) }) rescue nil }',
     ''
   );
   if (d.sitePts) L.push(

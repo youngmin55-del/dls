@@ -174,13 +174,13 @@ function planSvg(p, a, label) {
   ${rd.map(r => R(r.rect, 'fill="#22314f"') + `<text x="${(r.rect[0] + r.rect[2]) / 2}" y="${y0 + y1 - (r.rect[1] + r.rect[3]) / 2}" font-size="${fs}" fill="#a9abc6" text-anchor="middle" dominant-baseline="middle" ${r.rect[3] - r.rect[1] > r.rect[2] - r.rect[0] ? `transform="rotate(90 ${(r.rect[0] + r.rect[2]) / 2} ${y0 + y1 - (r.rect[1] + r.rect[3]) / 2})"` : ''}>${r.label}</text>`).join('')}
   <clipPath id="vb${a.i || 0}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0})">
   ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="#2f4370" stroke-width="1" ${line}/>`).join('')}
-  ${(rp || []).map(n => `<polygon points="${P(n)}" fill="#22314f" stroke="#33466e" stroke-width="1" ${line}/>`).join('')}</g>
+  ${rp && rp.length ? `<path d="${rp.map(n => 'M' + P(n).split(' ').join(' L') + ' Z').join(' ')}" fill="#22314f" fill-rule="evenodd" stroke="#33466e" stroke-width="1" ${line}/>` : ''}</g>
   ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => `<text x="${v[0] - p.fit.x}" y="${y0 + y1 - (v[1] - p.fit.y)}" font-size="${fs}" fill="#cfd5ea" text-anchor="middle" dominant-baseline="middle" paint-order="stroke" stroke="#16243f" stroke-width="${fs / 4}">${{ S: '남', N: '북', E: '동', W: '서' }[k]}측 도로 ${p['road' + k]}m</text>`).join('') : ''}
   <polygon points="${P(site)}" fill="rgba(255,255,255,.05)" stroke="#eef1f8" stroke-width="1.8" ${line}/>
   ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="#eef1f8" stroke-opacity=".55" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('') : ''}
   ${p.fit ? `<rect x="0" y="${y0 + y1 - s.d}" width="${s.w}" height="${s.d}" fill="none" stroke="#a9abc6" stroke-dasharray="2 3" stroke-opacity=".6" ${line}/>` : ''}
-  ${a.foot.map(r => R(r, `fill="rgba(133,206,209,.28)" stroke="#85ced1" stroke-width="2" ${line}`)).join('')}
-  ${a.floors.length > 1 ? a.floors[a.floors.length - 1].rects.map(r => R(r, `fill="none" stroke="#f2c46b" stroke-dasharray="5 4" ${line}`)).join('') : ''}
+  ${a.foot.map(r => R(r, r.length > 4 ? `fill="rgba(133,206,209,.4)" stroke="rgba(133,206,209,.4)" stroke-width=".6" ${line}` : `fill="rgba(133,206,209,.28)" stroke="#85ced1" stroke-width="2" ${line}`)).join('')}
+  ${a.floors.length > 1 ? a.floors[a.floors.length - 1].rects.map(r => R(r, r.length > 4 ? `fill="rgba(242,196,107,.35)" stroke="rgba(242,196,107,.35)" stroke-width=".6" ${line}` : `fill="none" stroke="#f2c46b" stroke-dasharray="5 4" ${line}`)).join('') : ''}
   ${a.parking.stalls.map(r => R(r, `fill="rgba(240,107,152,.35)" stroke="#f06b98" ${line}`)).join('')}
   <text x="${x1 - fs}" y="${y0 + fs * 1.4}" font-size="${fs * 1.2}" fill="#85ced1" text-anchor="end">N ↑</text></svg>`;
 }

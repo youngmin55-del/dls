@@ -45,9 +45,11 @@ function fit(poly) {
 // 그 도로 폭 = 2 × 면적 ÷ 둘레 (길쭉한 도로 필지의 평균 폭)
 const areaOf = pts => { let a = 0; pts.forEach((c, i) => { const n = pts[(i + 1) % pts.length]; a += c[0] * n[1] - n[0] * c[1]; }); return Math.abs(a) / 2; };
 const perim = pts => pts.reduce((t, c, i) => { const n = pts[(i + 1) % pts.length]; return t + Math.hypot(n[0] - c[0], n[1] - c[1]); }, 0);
+// 도로 하나 = 고리 여러 개(바깥 + 구멍). 안쪽 판정은 홀짝 규칙
+const inG = (x, y, G) => G.reduce((c, r) => (pip(x, y, r) ? !c : c), false);
 function roadWidths(site, fitR, roads) {
-  const step = 0.25, which = (x, y) => roads.findIndex(r => pip(x, y, r));
-  const wid = roads.map(r => { const P = perim(r); return P > 0 ? 2 * areaOf(r) / P : 0; });
+  const step = 0.25, which = (x, y) => roads.findIndex(G => inG(x, y, G));
+  const wid = roads.map(G => { const P = G.reduce((t, r) => t + perim(r), 0), A = Math.max(0, areaOf(G[0]) - G.slice(1).reduce((t, r) => t + areaOf(r), 0)); return P > 0 ? 2 * A / P : 0; });
   const side = (pts, dx, dy) => {
     const hit = {}, at = {}, cross = {};
     pts.forEach(([x, y]) => {
@@ -58,7 +60,7 @@ function roadWidths(site, fitR, roads) {
         const k = which(x + dx * u, y + dy * u);
         if (k >= 0) {
           // 이 방향으로 도로를 가로지른 길이(건너편까지)
-          let e = u; while (e < u + 60 && pip(x + dx * e, y + dy * e, roads[k])) e += step;
+          let e = u; while (e < u + 60 && inG(x + dx * e, y + dy * e, roads[k])) e += step;
           hit[k] = (hit[k] || 0) + 1; (at[k] = at[k] || []).push([x + dx * (u + 1.5), y + dy * (u + 1.5)]); (cross[k] = cross[k] || []).push(e - u); return;
         }
       }
@@ -80,6 +82,21 @@ function roadWidths(site, fitR, roads) {
 }
 
 const outer = geom => { const c = geom.coordinates; return geom.type === 'MultiPolygon' ? c[0][0] : c[0]; };
+// 모든 다각형의 고리들 [[바깥, 구멍…], …] (큰 도로 필지는 블록들이 구멍으로 들어 있음)
+const polysOf = geom => (geom.type === 'MultiPolygon' ? geom.coordinates : [geom.coordinates]);
+// 사각형 창으로 자르기 (Sutherland–Hodgman)
+function clipRect(pts, x0, y0, x1, y1) {
+  let out = pts;
+  const edges = [[q => q[0] >= x0, (a, b) => { const t = (x0 - a[0]) / (b[0] - a[0]); return [x0, a[1] + t * (b[1] - a[1])]; }],
+    [q => q[0] <= x1, (a, b) => { const t = (x1 - a[0]) / (b[0] - a[0]); return [x1, a[1] + t * (b[1] - a[1])]; }],
+    [q => q[1] >= y0, (a, b) => { const t = (y0 - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), y0]; }],
+    [q => q[1] <= y1, (a, b) => { const t = (y1 - a[1]) / (b[1] - a[1]); return [a[0] + t * (b[0] - a[0]), y1]; }]];
+  edges.forEach(([inside, cut]) => {
+    const inp = out; out = [];
+    inp.forEach((b, i) => { const a = inp[(i + inp.length - 1) % inp.length]; if (inside(b)) { if (!inside(a)) out.push(cut(a, b)); out.push(b); } else if (inside(a)) out.push(cut(a, b)); });
+  });
+  return out.map(q => [r1(q[0]), r1(q[1])]);
+}
 
 // lookup 에서 대지 필지(ring)를 얻은 뒤 호출: 주변 필지를 받아 도로 · 이웃 · 최대 사각형을 계산
 async function analyze(p, ring, q, jsonp) {
@@ -96,22 +113,31 @@ async function analyze(p, ring, q, jsonp) {
     feats = (r.response && r.response.result && r.response.result.featureCollection.features) || [];
   } catch (e) { feats = []; }
   const roads = [], nbr = [];
+  const sx = site.map(c => c[0]), sy = site.map(c => c[1]);
+  const W0 = Math.min(...sx) - pad, W1 = Math.max(...sx) + pad, H0 = Math.min(...sy) - pad, H1 = Math.max(...sy) + pad;
   feats.forEach(f => {
     if ((p.pnus && p.pnus.length ? p.pnus : [p.pnu]).includes(f.properties.pnu)) return;
-    const pts = outer(f.geometry).slice(0, -1).map(P);
-    (/도$/.test(f.properties.jibun || '') ? roads : nbr).push(pts);
+    if (/도$/.test(f.properties.jibun || '')) {
+      // 구멍까지 포함해 창 안으로 잘라 둔다 (바깥 고리만 쓰면 블록 전체가 도로로 잡힘)
+      polysOf(f.geometry).forEach(poly => {
+        const G = poly.map(rg => clipRect(rg.slice(0, -1).map(P), W0, H0, W1, H1)).filter(rg => rg.length > 2);
+        if (G.length) roads.push(G);
+      });
+    } else nbr.push(outer(f.geometry).slice(0, -1).map(P));
   });
   const fr = fit(site);
   const rw = roads.length ? roadWidths(site, fr, roads) : null;
   p.fit = fr;
-  p.roadPolys = roads; p.nbrPolys = nbr;
+  // 그림·출력용: 고리를 펼쳐 두고 구멍 표시를 따로 둔다 (홀짝 채우기)
+  p.roadPolys = roads.flat(); p.roadHole = roads.flatMap(G => G.map((r, i) => i > 0)); p.roadGrp = roads.flatMap((G, k) => G.map(() => k)); p.nbrPolys = nbr;
   p.width = fr.w; p.depth = fr.d;
-  if (rw) { p.roadS = rw.S; p.roadN = rw.N; p.roadE = rw.E; p.roadW = rw.W; p.roadSrc = 'vworld'; p.roadAt = rw.at; }
+  if (rw) { p.roadS = rw.S; p.roadN = rw.N; p.roadE = rw.E; p.roadW = rw.W; p.roadAt = rw.at; } else { p.roadS = p.roadN = p.roadE = p.roadW = 0; p.roadAt = null; }
+  p.roadSrc = 'vworld';
   return { fit: fr, roads: rw };
 }
 
 // 규모 계산 좌표(사각형 왼쪽 아래 = 0,0)로 옮긴 다각형들
 const shift = (p, list) => (list || []).map(pts => pts.map(q => [r1(q[0] - p.fit.x), r1(q[1] - p.fit.y)]));
 
-g.DLS = Object.assign(g.DLS || {}, { sitegeo: { fit, analyze, roadWidths, shift, pip } });
+g.DLS = Object.assign(g.DLS || {}, { sitegeo: { fit, analyze, roadWidths, shift, pip, inG } });
 })(typeof window !== 'undefined' ? window : globalThis);

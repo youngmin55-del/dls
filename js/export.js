@@ -183,7 +183,16 @@ function ruby(p, alts, mode) {
     L.push(`# ---------- ${a.name} ----------`);
     group(`SITE ${a.name}`, 'DLS_SITE');
     L.push(`face.call(g.entities, [${sitePolygon(p, s).map(c => pt(c[0] + dx, c[1])).join(', ')}], m_site)`);
-    if (rp) rp.forEach(pts => L.push('sg = g.entities.add_group', `begin; face.call(sg.entities, [${pts.map(c => pt(c[0] + dx, c[1], -0.02)).join(', ')}], m_road); rescue; end`)); else roads(p, s).forEach(r => plate(sh(r.rect), 0, 'm_road'));
+    if (rp) {
+      // 도로 필지마다 한 그룹: 바깥 고리 면을 만들고 구멍(블록) 면은 지운다
+      const hole = p.roadHole || [], grp = p.roadGrp || rp.map((_, i) => i);
+      let last = null;
+      rp.forEach((pts, i) => {
+        if (grp[i] !== last) { L.push('sg = g.entities.add_group'); last = grp[i]; }
+        const P3 = pts.map(c => pt(c[0] + dx, c[1], -0.02)).join(', ');
+        L.push(hole[i] ? `begin; hf = sg.entities.add_face([${P3}]); hf.erase! if hf; rescue; end` : `begin; face.call(sg.entities, [${P3}], m_road); rescue; end`);
+      });
+    } else roads(p, s).forEach(r => plate(sh(r.rect), 0, 'm_road'));
     a.parking.stalls.forEach(r => plate(sh(r), 0.02, 'm_park'));
     group(`Mass ${a.name} (${a.floors.length}F)`, `DLS_Mass_${'ABC'[a.i]}`);
     a.floors.forEach(fl => fl.rects.forEach(r => plate(sh(r), fl.z0 + 0.05, 'm_mass', fl.z1 - fl.z0 - 0.05)));

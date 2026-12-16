@@ -131,7 +131,7 @@ function polyCells(p) {
     const b = poly[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     let nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
     if (pipC(mx + nx * 0.3, my + ny * 0.3, poly)) { nx = -nx; ny = -ny; }
-    const road = roads.some(r => pipC(mx + nx * 1.2, my + ny * 1.2, r));
+    const road = roads.reduce((c, r) => (pipC(mx + nx * 1.2, my + ny * 1.2, r) ? !c : c), false);   // 홀짝(구멍 있는 도로 필지)
     return { a, b, road, sb: road ? front : side };
   });
   const ok = (x, y) => pipC(x, y, poly) && edges.every(E => segD(x, y, E.a, E.b) >= E.sb - 1e-6);
