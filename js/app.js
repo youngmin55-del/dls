@@ -175,7 +175,8 @@ function outlineSegs(rects) {
 }
 // 배치도: 대지경계 안 건물 외곽선 중심. theme 'print' 는 흰 바탕 인쇄용
 function planSvg(p, a, label, theme) {
-  const pr = theme === 'print';
+  const pr = theme === 'print' || (theme !== 'dark' && !(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches));
+  const paper = theme === 'print';
   const C = pr ? { road: '#e9ebee', roadLine: '#b8bec7', nb: '#c9ced6', site: '#1d2433', setb: '#8a93a3', fill: '#f2f4f7', bld: '#111827', top: '#4b5563', park: '#8a93a3', txt: '#374151', txt2: '#6b7280', bg: '#ffffff' }
                 : { road: '#1b2a47', roadLine: '#2c3d61', nb: '#2a3b5e', site: '#cfd6e6', setb: '#6f7d99', fill: 'rgba(133,206,209,.16)', bld: '#e9f6f6', top: '#9fb3c8', park: '#6f7d99', txt: '#cfd5ea', txt2: '#8f9ab3', bg: 'none' };
   const s = a.env.s, rp = D.roadPolys ? D.roadPolys(p) : null, rd = rp ? [] : D.roads(p, s);
@@ -192,7 +193,7 @@ function planSvg(p, a, label, theme) {
   const fp = a.foot, cx = fp.length ? (Math.min(...fp.map(r => r[0])) + Math.max(...fp.map(r => r[2]))) / 2 : s.w / 2, cy = fp.length ? (Math.min(...fp.map(r => r[1])) + Math.max(...fp.map(r => r[3]))) / 2 : s.d / 2;
   const tx = (x, y, t, o = '') => `<text x="${x}" y="${Y(y)}" font-size="${fs}" fill="${C.txt}" text-anchor="middle" dominant-baseline="middle" ${o}>${t}</text>`;
   const bar = Math.max(1, Math.round(W / 5 / 5) * 5) || 5;
-  return `<svg viewBox="${x0} ${y0} ${W} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치" style="background:${C.bg}">
+  return `<svg class="plan" viewBox="${x0} ${y0} ${W} ${y1 - y0}" role="img" aria-label="${h(label || a.name)} 배치" style="background:${paper ? C.bg : 'none'}">
   <clipPath id="vb${a.i || 0}${pr ? 'p' : ''}"><rect x="${x0}" y="${y0}" width="${W}" height="${y1 - y0}"/></clipPath><g clip-path="url(#vb${a.i || 0}${pr ? 'p' : ''})">
   ${rd.map(r => R(r.rect, `fill="${C.road}"`)).join('')}
   ${rp && rp.length ? `<path d="${rp.map(n => 'M' + P(n).split(' ').join(' L') + ' Z').join(' ')}" fill="${C.road}" fill-rule="evenodd" stroke="${C.roadLine}" stroke-width=".8" ${line}/>` : ''}
@@ -444,6 +445,8 @@ const S = {
 };
 // 건축주 보고서: 흰 종이(A4 가로), 결론 먼저, 표·도면 위주
 let repEditing = false;
+// 주간·야간(시스템 설정)이 바뀌면 그림 색도 다시
+if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); (mq.addEventListener ? mq.addEventListener('change', () => route()) : mq.addListener(() => route())); }
 // 편집 중 입력은 바로 저장
 document.addEventListener('input', e => {
   const box = e.target.closest && e.target.closest('.report.editing'); if (!box) return;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>디엘에스 기획설계</title>
-<meta name="theme-color" content="#0b1424">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0b1424" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -17,9 +17,12 @@
    PICTURE: 각 단계 화면 자체(대지도, 사선 단면, 배치 3안, 공정표)가 그림.
    COLOUR/TYPE: 뱀브 2027 팔레트(갤럭시 블루 · 아쿠아 · 핑크 경고), 시스템 고딕 + Archivo Black 워드마크.
    LAYOUT: PC 사이드바 / 아이패드 아이콘 레일 / 아이폰 하단 탭. */
-:root{color-scheme:dark;--bg:#0b1424;--card:#13203a;--card2:#1a2a49;--line:#2a3b5e;--text:#eef1f8;--sub:#a9abc6;--acc:#85ced1;--on:#0b1f3a;--warn:#e9568a;--ok:#85ced1;--chk:#f2c46b;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+:root{color-scheme:light;--bg:#f4f5f7;--card:#ffffff;--card2:#eef0f3;--line:#dde1e7;--text:#1f2937;--sub:#6b7280;--acc:#1f7f84;--on:#ffffff;--warn:#b42318;--ok:#1f7f84;--chk:#8a5a00;--okbg:#e2f1f1;--chkbg:#fbf0d6;--nobg:#fbe3e3;--notebd:#b8dada;--notewbd:#ecd59f;--barbg:rgba(244,245,247,.94);--tabbg:rgba(255,255,255,.97);--sidebg:#ffffff;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b1424;--card:#13203a;--card2:#1a2a49;--line:#2a3b5e;--text:#eef1f8;--sub:#a9abc6;--acc:#85ced1;--on:#0b1f3a;--warn:#e9568a;--ok:#85ced1;--chk:#f2c46b;--okbg:#16324a;--chkbg:#3a2f16;--nobg:#3a1730;--notebd:#2f5d72;--notewbd:#6a5524;--barbg:rgba(11,20,36,.94);--tabbg:rgba(13,23,42,.97);--sidebg:#0d182c}}
+/* 밝은 화면에서는 어두운 바탕용 그림(단면·매스·다이어그램)을 반전해 밝게 */
+@media (prefers-color-scheme:light){.fig svg:not(.plan){filter:invert(1) hue-rotate(180deg) saturate(.7)}.logo.ci{filter:invert(1)}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic","Noto Sans KR",sans-serif;overflow-x:clip}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic","Noto Sans KR",sans-serif;letter-spacing:-0.025em;font-stretch:90%;overflow-x:clip}
 button,input,select{font:inherit;color:inherit}
 h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -28,7 +31,7 @@ h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}
 <body>
 <style>
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.side{position:sticky;top:0;height:100vh;background:#0d182c;border-right:1px solid var(--line);padding:calc(18px + var(--safe-t)) 14px 18px;display:flex;flex-direction:column;gap:4px}
+.side{position:sticky;top:0;height:100vh;background:var(--sidebg);border-right:1px solid var(--line);padding:calc(18px + var(--safe-t)) 14px 18px;display:flex;flex-direction:column;gap:4px}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 8px 18px}
 .logo{width:34px;height:34px;border-radius:9px;background:var(--acc);color:var(--on);display:grid;place-items:center;font:15px "Archivo Black",sans-serif;flex:none}
 .logo.ci{background:none;border-radius:0;object-fit:contain}
@@ -42,10 +45,10 @@ main{padding:28px clamp(16px,3vw,40px) 60px;max-width:1280px;width:100%}
 .btab{display:none}
 @media(max-width:1100px){.app{grid-template-columns:76px minmax(0,1fr)}.side{padding-inline:10px}.wm,.side .foot{display:none}.brand{justify-content:center;padding-inline:0}.nav a{flex-direction:column;gap:3px;font-size:11px;padding:8px 2px;text-align:center}}
 @media(max-width:700px){.app{display:block}.side{display:none}
- .top{display:flex;position:sticky;top:0;z-index:5;align-items:center;gap:10px;padding:calc(10px + var(--safe-t)) 16px 10px;background:rgba(11,20,36,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+ .top{display:flex;position:sticky;top:0;z-index:5;align-items:center;gap:10px;padding:calc(10px + var(--safe-t)) 16px 10px;background:var(--barbg);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
  .top .logo{width:28px;height:28px;font-size:12px;border-radius:7px}.top b{font-size:16px}
  main{padding:16px 14px calc(90px + var(--safe-b))}
- .btab{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;background:rgba(13,23,42,.97);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--safe-b))}
+ .btab{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--tabbg);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:6px 4px calc(6px + var(--safe-b))}
  .btab a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--sub);text-decoration:none;font-size:11px;padding:4px 0;min-height:44px}
  .btab a.on{color:var(--text)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
@@ -56,7 +59,7 @@ main{padding:28px clamp(16px,3vw,40px) 60px;max-width:1280px;width:100%}
 .btn:focus-visible,.nav a:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .sample{font-size:12.5px;color:var(--sub);margin:-8px 0 14px}
 .chip{display:inline-block;font-size:12px;padding:3px 9px;border-radius:99px;background:var(--card2);color:var(--sub);white-space:nowrap}
-.chip.ok{color:var(--ok);background:#16324a}.chip.chk{color:var(--chk);background:#3a2f16}.chip.no{color:var(--warn);background:#3a1730}
+.chip.ok{color:var(--ok);background:var(--okbg)}.chip.chk{color:var(--chk);background:var(--chkbg)}.chip.no{color:var(--warn);background:var(--nobg)}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--sub);font-weight:600;font-size:12.5px;padding:8px 10px;border-bottom:1px solid var(--line)}
 td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -69,7 +72,7 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 <aside class="side">
  <div class="brand"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><div class="wm"><b>디엘에스 기획설계</b><small>디엘에스건축사사무소</small></div></div>
  <nav class="nav" id="nav"></nav>
- <div class="foot">v2.4 · 자료는 이 기기에 저장</div>
+ <div class="foot">v2.5 · 자료는 이 기기에 저장</div>
 </aside>
 <div>
 <header class="top"><img class="logo ci" src="icons/dls-ci-white-256.png" alt="DLS Architects"><b>디엘에스 기획설계</b></header>
@@ -92,7 +95,7 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 .steps a{flex:none;scroll-snap-align:start;display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--sub);text-decoration:none;font-size:13.5px;font-weight:600;min-height:40px}
 .steps a .n{width:20px;height:20px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-size:11px}
 .steps a.on{background:var(--acc);color:var(--on);border-color:var(--acc)}.steps a.on .n{background:var(--on);color:var(--acc)}
-.steps a.done .n{background:#16324a;color:var(--acc)}
+.steps a.done .n{background:var(--okbg);color:var(--acc)}
 .fig{position:relative;min-height:300px;background:var(--card2);border-radius:14px;overflow:hidden}
 .fig svg{position:absolute;inset:0;width:100%;height:100%}
 .ttl{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}.ttl h3{font-size:17px}
@@ -115,8 +118,8 @@ td{padding:10px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;w
 .flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;counter-reset:f}
 .flow .card{position:relative;padding-top:42px}.flow .card::before{counter-increment:f;content:counter(f);position:absolute;top:14px;left:18px;width:24px;height:24px;border-radius:50%;background:var(--acc);color:var(--on);display:grid;place-items:center;font-weight:800;font-size:13px}
 .flow p{color:var(--sub);font-size:13.5px;margin:6px 0 0}
-.note{padding:12px 14px;border-radius:14px;background:#16324a;border:1px solid #2f5d72;font-size:14px}
-.note.w{background:#3a2f16;border-color:#6a5524}
+.note{padding:12px 14px;border-radius:14px;background:var(--okbg);border:1px solid var(--notebd);font-size:14px}
+.note.w{background:var(--chkbg);border-color:var(--notewbd)}
 label.f{display:block;font-size:13px;color:var(--sub);margin:12px 0 5px}
 .f+input,.fi{width:100%;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--card2);font-size:16px;min-height:44px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
@@ -157,7 +160,7 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 .cal .w{text-align:center;font-weight:700;font-size:12px;color:var(--sub)}.cal .w:first-child{color:var(--warn)}
 .cal .d{min-height:86px;font-size:11px}.cal .d i{font-style:normal;color:var(--sub)}.cal .d.now{outline:2px solid var(--acc);outline-offset:-2px}
 .cal .ev{display:block;margin-top:3px;padding:1px 5px;border-radius:5px;background:var(--card2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cal .ev.submit{background:#3a1730;color:var(--warn)}.cal .ev.reg{background:#16324a;color:var(--ok)}.cal .ev.judge{background:#3a2f16;color:var(--chk)}
+.cal .ev.submit{background:var(--nobg);color:var(--warn)}.cal .ev.reg{background:var(--okbg);color:var(--ok)}.cal .ev.judge{background:var(--chkbg);color:var(--chk)}
 .ph{display:flex;align-items:baseline;gap:12px;border-bottom:2px solid var(--acc);padding-bottom:8px;margin-bottom:14px}.ph span{font:12px "Archivo Black",sans-serif;color:var(--sub);letter-spacing:.08em}.ph b{color:var(--acc)}.ph h3{margin:0 0 0 auto}
 .pf{display:flex;justify-content:space-between;color:var(--sub);font-size:11px;border-top:1px solid var(--line);margin-top:14px;padding-top:6px}
 .toc{columns:2;font-size:17px;line-height:2.4}
@@ -172,7 +175,7 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
  .card{border:0;border-radius:0;padding:0}
  .report{display:block}.report section{break-before:page}.report section:first-child{break-before:auto}.cover{padding-top:70mm}
  .paper{box-shadow:none;border-radius:0;padding:0;aspect-ratio:auto;height:192mm;width:auto}.paper .pfig svg{max-height:120mm}.paper .pfig.sm svg{max-height:70mm}
- .fig{background:#16243f;min-height:240px}
+ .fig{background:#fff;min-height:240px}.fig svg:not(.plan){filter:invert(1) hue-rotate(180deg) saturate(.7)}
  .chip.ok{background:#dff1f2}.chip.chk{background:#fdf0cf}.chip.no{background:#fbdde8}
  .g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
  tr,.fig{break-inside:avoid}
@@ -182,25 +185,25 @@ input.ratio{width:84px;min-height:34px;padding:5px 8px;font-size:14px}
 }
 </style>
 
-<script>window.DLS_VER='2.4';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
-<script src="js/rules.js?v=2.4"></script>
-<script src="js/calc.js?v=2.4"></script>
-<script src="js/export.js?v=2.4"></script>
-<script src="js/hwpx-base.js?v=2.4"></script>
-<script src="js/company.js?v=2.4"></script>
-<script src="js/kbc.js?v=2.4"></script>
+<script>window.DLS_VER='2.5';(function(){if(location.protocol==='file:')return;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(v){v=(v||'').trim();if(v&&v!==window.DLS_VER&&sessionStorage.getItem('dlsUp')!==v){sessionStorage.setItem('dlsUp',v);var done=function(){location.reload()};(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}):Promise.resolve()).then(function(){return navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.update()}))}):0}).then(done,done)}}).catch(function(){})})();</script>
+<script src="js/rules.js?v=2.5"></script>
+<script src="js/calc.js?v=2.5"></script>
+<script src="js/export.js?v=2.5"></script>
+<script src="js/hwpx-base.js?v=2.5"></script>
+<script src="js/company.js?v=2.5"></script>
+<script src="js/kbc.js?v=2.5"></script>
 <script src="local/templates.js" onerror="this.remove()"></script>
-<script src="js/diagram.js?v=2.4"></script>
-<script src="js/report.js?v=2.4"></script>
+<script src="js/diagram.js?v=2.5"></script>
+<script src="js/report.js?v=2.5"></script>
 <script src="local/keys.js" onerror="this.remove()"></script>
-<script src="js/parcels.js?v=2.4"></script>
-<script src="js/sitegeo.js?v=2.4"></script>
-<script src="js/landinfo.js?v=2.4"></script>
-<script src="js/bldreg.js?v=2.4"></script>
-<script src="js/kbclaw.js?v=2.4"></script>
-<script src="js/site3d.js?v=2.4"></script>
-<script src="js/outsource.js?v=2.4"></script>
-<script src="js/folder.js?v=2.4"></script>
-<script src="js/app.js?v=2.4"></script>
+<script src="js/parcels.js?v=2.5"></script>
+<script src="js/sitegeo.js?v=2.5"></script>
+<script src="js/landinfo.js?v=2.5"></script>
+<script src="js/bldreg.js?v=2.5"></script>
+<script src="js/kbclaw.js?v=2.5"></script>
+<script src="js/site3d.js?v=2.5"></script>
+<script src="js/outsource.js?v=2.5"></script>
+<script src="js/folder.js?v=2.5"></script>
+<script src="js/app.js?v=2.5"></script>
 </body>
 </html>
