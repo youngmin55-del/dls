@@ -113,7 +113,17 @@ function status(msg) {
 }
 // 연결 코드: 저장소·토큰·만료일
 const code = () => btoa(unescape(encodeURIComponent(JSON.stringify({ r: st.repo, t: st.token, e: st.exp || '' })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-function fromCode(c) { try { const o = JSON.parse(decodeURIComponent(escape(atob(c.trim().replace(/-/g, '+').replace(/_/g, '/'))))); if (o.r && o.t) return o; } catch (e) { /* */ } return null; }
+// 카톡 등으로 옮기면 줄바꿈·공백·링크 전체·앞뒤 글자가 섞이므로 코드 부분만 골라 푼다
+function fromCode(c) {
+  const raw = String(c || '').replace(/\s+/g, '');
+  const cand = [];
+  const m = raw.match(/pair=([A-Za-z0-9_-]+)/); if (m) cand.push(m[1]);
+  (raw.match(/[A-Za-z0-9_-]{60,}/g) || []).forEach(x => cand.push(x));
+  for (const x of cand) {
+    try { let b = x.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; const o = JSON.parse(decodeURIComponent(escape(atob(b)))); if (o.r && o.t) return o; } catch (e) { /* 다음 후보 */ }
+  }
+  return null;
+}
 function connect(o, mineFirst) {
   st = { repo: o.r, token: o.t, exp: o.e || '', files: {} };
   if (mineFirst) {   // 이 기기 내용을 최종으로: 같은 프로젝트는 이 기기 판이 이김
