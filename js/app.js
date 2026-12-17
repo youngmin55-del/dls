@@ -37,8 +37,9 @@ function load() {
   d.current = d.current || (d.projects[0] && d.projects[0].id) || '';
   return d;
 }
+function saveRaw() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('저장 실패: 브라우저 저장공간을 확인해 주세요'); } }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('저장 실패: 브라우저 저장공간을 확인해 주세요'); }
+  saveRaw(); if (window.DLS && window.DLS.sync) window.DLS.sync.touched();
 }
 const byId = id => db.projects.find(p => p.id === id);
 const current = () => byId(db.current) || db.projects[0];
@@ -609,7 +610,7 @@ const PAGES = {
     return `<div class="h"><div><h1>설정</h1><p>이 기기의 브라우저에만 저장됩니다</p></div></div>
     <div class="grid g2"><div class="card"><h3 style="font-size:17px">사무소 정보</h3>${f('office', '사무소명')}${f('architect', '대표 건축사')}${f('bizno', '사업자등록번호 (견적서용)')}${f('officeAddr', '사무소 주소')}${f('tel', '전화')}
     <h3 style="font-size:17px;margin-top:20px">브이월드 연동</h3>${f('vworldKey', '인증키', 'password', '발급 후 입력')}${f('dataGoKrKey', '공공데이터포털 인증키 (건축물대장)', 'password', (window.DLS_KEYS || {}).dataGoKr ? 'local/keys.js 의 키 사용 중' : '일반 인증키(Decoding)')}${f('domain', '키 발급 때 등록한 도메인', 'text', location.origin)}<p class="sample" style="margin:8px 0 0"><a href="https://www.vworld.kr/dev/v4api.do" target="_blank" rel="noopener" style="color:var(--acc)">브이월드에서 인증키 발급받기</a></p>
-    <h3 style="font-size:17px;margin-top:20px">자료 백업 · 기기 옮기기</h3><div class="row" style="margin-top:8px"><button class="btn g" data-act="backup">백업 파일 받기</button><label class="btn g">백업 불러오기<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
+    ${D.sync ? D.sync.card() : ''}<h3 style="font-size:17px;margin-top:20px">자료 백업 · 기기 옮기기</h3><div class="row" style="margin-top:8px"><button class="btn g" data-act="backup">백업 파일 받기</button><label class="btn g">백업 불러오기<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
     <div class="card"><h3 style="font-size:17px">평당 공사비 (만원, 임시값)</h3><div class="two">${n('cost_neigh', '근린생활시설')}${n('cost_office', '업무시설')}${n('cost_house', '단독주택')}${n('cost_multi', '다가구주택')}${n('cost_stay', '숙박시설')}${n('cost_etc', '기타')}</div>
     <h3 style="font-size:17px;margin-top:14px">기존 건물 공사 단가 (만원/평, 임시값)</h3><div class="two">${n('rm_neigh', '용도변경 실내 · 근린생활')}${n('rm_stay', '용도변경 실내 · 숙박')}${n('rm_house', '용도변경 실내 · 주택')}${n('rm_etc', '용도변경 실내 · 기타')}${n('rm_major', '대수선 보강 (연면적)')}${n('cost_struct', '구조안전·석면조사 등 (만원)')}</div>
     <h3 style="font-size:17px;margin-top:20px">사업비 요율</h3><div class="two">${n('rate_design', '설계비(%)')}${n('rate_super', '감리비(%)')}${n('rate_permit', '인허가·부담금(%)')}${n('rate_reserve', '예비비(%)')}${n('cost_survey', '측량·지질조사(만원)')}</div>
@@ -879,6 +880,7 @@ if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
 if (D.hyeonhwang) D.hyeonhwang.init({ route, save, current, toast });
 if (D.change) D.change.init({ route, save, current });
+if (D.sync) D.sync.init({ db: () => db, saveRaw, route, toast });
 window.addEventListener('hashchange', route);
 route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
