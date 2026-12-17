@@ -114,15 +114,23 @@ function status(msg) {
 // 연결 코드: 저장소·토큰·만료일
 const code = () => btoa(unescape(encodeURIComponent(JSON.stringify({ r: st.repo, t: st.token, e: st.exp || '' })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 function fromCode(c) { try { const o = JSON.parse(decodeURIComponent(escape(atob(c.trim().replace(/-/g, '+').replace(/_/g, '/'))))); if (o.r && o.t) return o; } catch (e) { /* */ } return null; }
-function connect(o) {
-  st = { repo: o.r, token: o.t, exp: o.e || '', files: {} }; keep(); status();
+function connect(o, mineFirst) {
+  st = { repo: o.r, token: o.t, exp: o.e || '', files: {} };
+  if (mineFirst) {   // 이 기기 내용을 최종으로: 같은 프로젝트는 이 기기 판이 이김
+    const now = new Date().toISOString(), db = C.db();
+    db.projects.forEach(p => { p._m = now; p._mh = hashP(p); });
+    st.metaM = now; quiet = true; C.saveRaw(); quiet = false;
+  }
+  keep(); status();
   sync(true);
 }
 function daysLeft() { if (!st.exp) return null; return Math.ceil((new Date(st.exp) - new Date()) / 864e5); }
+function nLocal() { try { return (C ? C.db().projects : (JSON.parse(localStorage.getItem('dls.v1') || '{}').projects || [])).length; } catch (e) { return 0; } }
 function card() {
   if (!on()) return `<h3 style="font-size:17px;margin-top:20px">기기 동기화</h3>
     <p class="sample" style="margin:4px 0 8px">PC·노트북·아이패드·아이폰이 같은 프로젝트를 보게 합니다. 이미 연결된 기기에서 "다른 기기 연결" QR을 찍거나, 연결 코드를 붙여 넣으세요.</p>
-    <div class="row" style="gap:6px"><input class="fi" id="paircode" placeholder="연결 코드" style="flex:1"><button class="btn" data-sync="pair">연결</button></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><input class="fi" id="paircode" placeholder="연결 코드" style="flex:1;min-width:220px">${nLocal() ? '<button class="btn" data-sync="pair-mine">이 기기 내용을 최종으로 연결</button><button class="btn g" data-sync="pair">저장소 내용 받아 연결</button>' : '<button class="btn" data-sync="pair">연결</button>'}</div>
+    ${nLocal() ? `<p class="sample" style="margin:6px 0 0">이 기기에 프로젝트 ${nLocal()}개가 있습니다. "이 기기 내용을 최종으로"를 고르면 다른 기기에서 고친 같은 프로젝트를 이 기기 판으로 덮어씁니다 (덮인 판은 그 기기에 보관). 이 기기에 없는 프로젝트는 받아옵니다.</p>` : ''}
     <details style="margin-top:8px"><summary class="sample">저장소·토큰 직접 입력</summary><div class="row" style="gap:6px;margin-top:6px"><input class="fi" id="syncrepo" placeholder="youngmin55-del/dls-data" value="youngmin55-del/dls-data"><input class="fi" id="synctok" type="password" placeholder="GitHub 토큰"><input class="fi" id="syncexp" type="date" title="토큰 만료일"><button class="btn g" data-sync="manual">연결</button></div></details>`;
   const d = daysLeft();
   return `<h3 style="font-size:17px;margin-top:20px">기기 동기화</h3>
@@ -146,7 +154,7 @@ function init(ctx) {
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-sync]'); if (!b) return;
     const a = b.dataset.sync;
-    if (a === 'pair') { const o = fromCode((document.getElementById('paircode') || {}).value || ''); if (!o) return C.toast('연결 코드가 올바르지 않습니다'); connect(o); C.route(); }
+    if (a === 'pair' || a === 'pair-mine') { const o = fromCode((document.getElementById('paircode') || {}).value || ''); if (!o) return C.toast('연결 코드가 올바르지 않습니다'); connect(o, a === 'pair-mine'); C.route(); }
     if (a === 'manual') { const r = document.getElementById('syncrepo').value.trim(), t = document.getElementById('synctok').value.trim(), x = document.getElementById('syncexp').value; if (!/^[\w.-]+\/[\w.-]+$/.test(r) || !t) return C.toast('저장소와 토큰을 넣어 주세요'); connect({ r, t, e: x }); C.route(); }
     if (a === 'now') sync(true);
     if (a === 'qr') showQr();
