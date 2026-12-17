@@ -168,7 +168,10 @@ function init(ctx) {
     if (a === 'manual') { const r = document.getElementById('syncrepo').value.trim(), t = document.getElementById('synctok').value.trim(), x = document.getElementById('syncexp').value; if (!/^[\w.-]+\/[\w.-]+$/.test(r) || !t) return C.toast('저장소와 토큰을 넣어 주세요'); connect({ r, t, e: x }); C.route(); }
     if (a === 'now') sync(true);
     if (a === 'qr') showQr();
-    if (a === 'copy') { navigator.clipboard && navigator.clipboard.writeText(code()); C.toast('연결 코드를 복사했습니다'); }
+    if (a === 'copy') {   // 클립보드 API가 막힌 브라우저는 선택 후 execCommand로
+      const inp = document.querySelector('#syncqr input'), fallback = () => { if (inp) { inp.focus(); inp.select(); inp.setSelectionRange(0, 99999); } let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } C.toast(ok ? '연결 코드를 복사했습니다' : '자동 복사가 막혀 코드를 선택해 두었습니다 — Ctrl+C로 복사하세요'); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(code()).then(() => C.toast('연결 코드를 복사했습니다'), fallback); else fallback();
+    }
     if (a === 'off') { st = {}; keep(); status(); C.toast('이 기기의 동기화 연결을 끊었습니다 (자료는 이 기기에 그대로 남음)'); C.route(); }
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && on() && (!st.last || Date.now() - new Date(st.last) > 15000)) sync(); });
