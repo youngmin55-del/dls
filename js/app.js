@@ -355,7 +355,9 @@ function planSvg(p, a, label, theme) {
   const C = pr ? { road: '#e9ebee', roadLine: '#b8bec7', nb: '#c9ced6', site: '#1d2433', setb: '#8a93a3', fill: '#f2f4f7', bld: '#111827', top: '#4b5563', park: '#8a93a3', txt: '#374151', txt2: '#6b7280', bg: '#ffffff' }
                 : { road: '#1b2a47', roadLine: '#2c3d61', nb: '#2a3b5e', site: '#cfd6e6', setb: '#6f7d99', fill: 'rgba(133,206,209,.16)', bld: '#e9f6f6', top: '#9fb3c8', park: '#6f7d99', txt: '#cfd5ea', txt2: '#8f9ab3', bg: 'none' };
   const s = a.env.s, rp = D.roadPolys ? D.roadPolys(p) : null, rd = rp ? [] : D.roads(p, s);
-  const site = D.sitePolygon(p, s), nb = p.fit && D.sitegeo ? D.sitegeo.shift(p, p.nbrPolys) : [];
+  const site = D.sitePolygon(p, s), pipS = (x, y) => { let c = false; for (let i = 0, j = site.length - 1; i < site.length; j = i++) if ((site[i][1] > y) !== (site[j][1] > y) && x < (site[j][0] - site[i][0]) * (y - site[i][1]) / (site[j][1] - site[i][1]) + site[i][0]) c = !c; return c; };
+  // 공동주택 배치안: 대지 안의 옛 필지선·기존 건물은 지우고(철거 전제) 주변만 옅게
+  const nb = (p.fit && D.sitegeo ? D.sitegeo.shift(p, p.nbrPolys) : []).filter(n => !a.apt || !pipS(n.reduce((t, q) => t + q[0], 0) / n.length, n.reduce((t, q) => t + q[1], 0) / n.length));
   const sx = site.map(q => q[0]).concat([0, s.w]), sy = site.map(q => q[1]).concat([0, s.d]);
   const pad = rp ? 6 : 0;
   const x0 = Math.min(...sx) - (rp ? pad : (+p.roadW || 0)) - 2, x1 = Math.max(...sx) + (rp ? pad : (+p.roadE || 0)) + 2, y0 = Math.min(...sy) - (rp ? pad : (+p.roadS || 0)) - 2, y1 = Math.max(...sy) + (rp ? pad : (+p.roadN || 0)) + 2;
@@ -378,7 +380,7 @@ function planSvg(p, a, label, theme) {
   ${!a.apt && p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
   ${(() => {
     // 기존 건축물(브이월드 건물 외곽): 주변은 옅게, 대지 안은 기존 건물선
-    const bl = p.fit && D.sitegeo && p.bldPolys ? p.bldPolys.map(b => Object.assign({}, b, { pts: D.sitegeo.shift(p, [b.pts])[0] })) : [];
+    const bl = (p.fit && D.sitegeo && p.bldPolys ? p.bldPolys.map(b => Object.assign({}, b, { pts: D.sitegeo.shift(p, [b.pts])[0] })) : []).filter(b => !a.apt || !b.on);
     const ex = bl.filter(b => b.on), ctx = bl.filter(b => !b.on);   // 기존 건물선은 손대지 않음 (경계에 붙이면 면적이 바뀜)
     const keep = D.bldreg && D.bldreg.existing(p), grow = (p.kinds || []).some(k => /증축|개축|재축/.test(k));
     const cen = pts => [pts.reduce((t, q) => t + q[0], 0) / pts.length, pts.reduce((t, q) => t + q[1], 0) / pts.length];
