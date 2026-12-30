@@ -121,8 +121,13 @@ function dxf(p, alts) {
     if (rp) rp.forEach(pts => poly('ROAD', pts.map(q => [q[0] + dx, q[1]]))); else roads(p, s).forEach(r => rect('ROAD', r.rect, dx));
     const e = a.env;
     rect('SETBACK', [e.x0, e.y0, e.x1, e.y1], dx);
-    a.foot.forEach(r => rect('BUILDING', r, dx));
-    if (a.floors.length > 1) a.floors[a.floors.length - 1].rects.forEach(r => rect('UPPER', r, dx));
+    if (a.footPolys) {
+      a.footPolys.forEach(P4 => poly('BUILDING', P4.concat([P4[0]]).map(q => [q[0] + dx, q[1]])));
+      (a.blds || []).forEach(B => { poly('UPPER', B.poly.concat([B.poly[0]]).map(q => [q[0] + dx, q[1]])); const cx = B.poly.reduce((t, q) => t + q[0], 0) / 4 + dx, cy = B.poly.reduce((t, q) => t + q[1], 0) / 4; text(`${B.name} ${B.n}F`, cx - 3, cy, 1.2); });
+    } else {
+      a.foot.forEach(r => rect('BUILDING', r, dx));
+      if (a.floors.length > 1) a.floors[a.floors.length - 1].rects.forEach(r => rect('UPPER', r, dx));
+    }
     a.parking.stalls.forEach(r => rect('PARKING', r, dx));
     text(a.name, dx, s.d + (+p.roadN || 0) + 3, 1);
     text(`건폐율 ${a.bcr}% / 용적률 ${a.far}% / ${a.floors.length}층 / 주차 ${a.parking.cap}대(필요 ${a.parking.need})`, dx, s.d + (+p.roadN || 0) + 1.4, 0.6);
@@ -195,6 +200,13 @@ function ruby(p, alts, mode) {
     } else roads(p, s).forEach(r => plate(sh(r.rect), 0, 'm_road'));
     a.parking.stalls.forEach(r => plate(sh(r), 0.02, 'm_park'));
     group(`Mass ${a.name} (${a.floors.length}F)`, `DLS_Mass_${'ABC'[a.i]}`);
+    if (a.apt) {
+      // 동마다 한 덩어리(층마다 나누지 않음): 포디움 + 동
+      const solid = (P4, z0, h2) => { L.push('sg = g.entities.add_group', `fc = face.call(sg.entities, [${P4.map(q => pt(q[0] + dx, q[1], z0)).join(', ')}], m_mass)`, `fc.reverse! if fc && fc.normal.z < 0`, `fc.pushpull(${f(h2)}.m) if fc`, `sg.entities.grep(Sketchup::Face).each { |e| e.material = m_mass }`); };
+      const zp = a.podium && a.floors[1] ? a.floors[1].z1 : 0;
+      (a.podium || []).forEach(P4 => solid(P4, 0.05, zp - 0.05));
+      (a.blds || []).forEach(B => solid(B.poly, zp + 0.05, B.H - zp - 0.05));
+    } else
     a.floors.forEach(fl => fl.rects.forEach(r => plate(sh(r), fl.z0 + 0.05, 'm_mass', fl.z1 - fl.z0 - 0.05)));
     if (a.i === 2 && a.pilotiArea && a.floors.length > 1) {
       // 필로티 기둥

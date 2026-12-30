@@ -182,139 +182,331 @@ function place(G, T, cls, env, yMax, yMin) {
   return pick;
 }
 
-// ---------- 3. 공동주택 대안 ----------
+// ---------- 3. 공동주택 배치 (v2) ----------
+// 동을 대지 축(또는 정남향)에 맞춰 줄로 놓고, 동마다 높이를 법으로 따로 정한다.
+//  · 인동(영 제86조③2): 남쪽 동 높이 ≤ 북쪽에 마주보는 동까지 거리 (가목 1배 / 나목 10m 이상·낮은 동 1배, 부산 조례 제43조③)
+//    → 북쪽 동은 남쪽 동 때문에 낮아지지 않음(남저북고가 자연히 나옴). 투영이 겹치지 않으면 마주보지 않음(엇갈림 배치)
+//  · 채광(영 제86조③1): 높이 ≤ 창면에서 인접대지경계선(도로는 중심선)까지 × 2배(준주거·근린상업 4배)
+//  · 정북 일조(법 제61조①, 전용·일반주거): 진북 방향으로 검사
+const rot = (q, c, s) => [q[0] * c + q[1] * s, -q[0] * s + q[1] * c];     // 대지좌표 → 동 좌표
+const unrot = (q, c, s) => [q[0] * c - q[1] * s, q[0] * s + q[1] * c];   // 동 좌표 → 대지좌표
+const norm45 = t => { const q = Math.PI / 2; t = ((t % q) + q) % q; return t > Math.PI / 4 ? t - q : t; };
+function axes(poly) {
+  // 최소 외접 사각형 방향과 가장 긴 변 방향 (남향 ±45° 이내로)
+  let best = null, longest = null;
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), t = norm45(Math.atan2(b[1] - a[1], b[0] - a[0]));
+    if (!longest || L > longest.L) longest = { L, t };
+    const c = Math.cos(t), s = Math.sin(t), P = poly.map(q => rot(q, c, s));
+    const ar = (Math.max(...P.map(q => q[0])) - Math.min(...P.map(q => q[0]))) * (Math.max(...P.map(q => q[1])) - Math.min(...P.map(q => q[1])));
+    if (!best || ar < best.a) best = { a: ar, t };
+  });
+  const out = [0];
+  [best && best.t, longest && longest.t].forEach(t => { if (t != null && out.every(o => Math.abs(o - t) > 0.05)) out.push(t); });
+  return out;
+}
+// 도로 폭: 경계 바깥으로 도로 필지 안을 따라가며 잼
+function roadWidth(mx, my, nx, ny, roads) {
+  let w = 0; for (let d = 0.5; d <= 40; d += 0.5) { if (roads.some(r => pip(mx + nx * d, my + ny * d, r))) w = d; else if (d - w > 1) break; }
+  return w;
+}
+function gridPoly(poly, roads, front, side) {
+  const n = poly.length;
+  const edges = poly.map((a, i) => {
+    const b = poly[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    let nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;
+    if (pip(mx + nx * 0.3, my + ny * 0.3, poly)) { nx = -nx; ny = -ny; }
+    const road = roads.some(r => pip(mx + nx * 1.2, my + ny * 1.2, r));
+    return { a, b, road, sb: road ? front : side, w: road ? roadWidth(mx, my, nx, ny, roads) : 0, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]) };
+  });
+  const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+  const X0 = Math.min(...xs), X1 = Math.max(...xs);
+  const cw = 1, st = 0.5, cols = [], sbMax = Math.max(front, side) + 0.01;
+  for (let x = Math.floor(X0); x < X1; x += cw) {
+    const near = edges.filter(E => E.x1 >= x - sbMax && E.x0 <= x + cw + sbMax), probes = [x + 0.02, x + cw / 2, x + cw - 0.02], xm = x + cw / 2, cuts = [];
+    edges.forEach(E => { const [a, b] = [E.a, E.b]; if ((a[0] > xm) !== (b[0] > xm)) cuts.push({ y: a[1] + (xm - a[0]) * (b[1] - a[1]) / (b[0] - a[0]), E }); });
+    cuts.sort((u, v) => u.y - v.y);
+    const runs = [];
+    for (let k = 0; k + 1 < cuts.length; k += 2) {
+      const lo = cuts[k], hi = cuts[k + 1]; let run = null;
+      const push = () => { if (run && run.y1 - run.y0 >= 1) runs.push(Object.assign(run, { top: hi.y, bot: lo.y, rN: hi.E.w, rS: lo.E.w })); run = null; };
+      for (let y = lo.y; y <= hi.y + 1e-9; y += st) {
+        const ok = probes.every(px => pip(px, y, poly) && near.every(E => segD(px, y, E.a, E.b) >= E.sb - 1e-6));
+        if (ok) run = run ? Object.assign(run, { y1: y }) : { y0: y, y1: y }; else push();
+      }
+      push();
+    }
+    if (runs.length) cols.push({ x, w: cw, runs });
+  }
+  return { cols, cw, edges };
+}
 function aptEnv(p) {
   const z = p.zone || '', d = g.DLS.devel.dv(p);
   return { sun: sunApplies(z) && !p.sunSkip, rule: p.sunRule, light: lightApplies(z), k: lightK(z), renew: !!d.renew, zone: z, d };
 }
 function setb(p) {
   const base = g.DLS.calc_setbacks ? g.DLS.calc_setbacks(p) : { front: +p.front || 0, side: +p.side || 0 };
-  const com = isCom(p.zone);
-  // 조례 별표4: 아파트 인접대지경계선 3m(상업지역 제외) · 건축선 3m 적용(조례값 2~6m 범위, 확인 필요)
-  return { front: Math.max(base.front, 3), side: com ? Math.max(base.side, 0.5) : Math.max(base.side, 3) };
+  // 조례 별표4: 아파트 인접대지경계선 3m(상업지역 제외) · 건축선 3m 적용(조례값 확인 필요)
+  return { front: Math.max(base.front, 3), side: isCom(p.zone) ? Math.max(base.side, 0.5) : Math.max(base.side, 3) };
 }
-const TYPES = {
-  slab: { dep: 12, min: 20, max: 60, mod: 2.5, gx: 8, label: '판상형' },
-  tower: { dep: 24, len: 30, gx: 0, tower: true, label: '타워형' }
-};
+function unitSpec(d) {
+  const us = (d.units || []).filter(u => +u.ex > 0 && +u.r > 0), R = us.reduce((t, u) => t + +u.r, 0) || 1;
+  const ex = us.length ? us.reduce((t, u) => t + +u.ex * +u.r, 0) / R : 84;
+  const uw = Math.round(Math.min(14, Math.max(8.4, 5 + 0.07 * ex)) * 10) / 10;   // 세대 전면 폭(4베이 84㎡ ≈ 10.9m)
+  return { ex: Math.round(ex), uw };
+}
 function heights(p, env) {
   const d = env.d, fh = +d.floorH || 3, f1 = d.kind === 'apt' ? fh : (+d.f1H || fh);
   const R = g.DLS.devel.bonus(p), hMax = Math.max(0, ...R.blocks.map(b => +b.b.hMax || 0));
   const cap = [g.DLS.rules.floorCap(p.zone), +((p.plan || {}).floors) || 0].filter(v => v > 0);
   const hLim = [hMax, +((p.plan || {}).height) || 0].filter(v => v > 0);
-  const nCap = Math.min(49, ...cap);
-  const H = n => f1 + (n - 1) * fh;
-  let nMax = nCap; while (nMax > 1 && hLim.length && H(nMax) > Math.min(...hLim) + 1e-6) nMax--;
-  return { H, nMax, fh, f1, hLim };
+  return { fh, f1, nCap: Math.min(49, ...cap), hLim: hLim.length ? Math.min(...hLim) : Infinity };
+}
+// 한 대지좌표계(각도 th)에서의 준비물
+const _fr = {};
+function frameOf(p, th, sb) {
+  const SG = g.DLS.sitegeo, key = [p.id, p.area, (p.polygon || []).length, th.toFixed(4), sb.front, sb.side].join('|');
+  if (_fr[key]) return _fr[key];
+  const c = Math.cos(th), s = Math.sin(th);
+  let poly, roads;
+  if (p.fit && p.polygon && p.polygon.length > 2 && SG) { poly = SG.shift(p, [p.polygon])[0]; roads = p.roadPolys && p.roadPolys.length ? SG.shift(p, p.roadPolys) : []; }
+  else { const e = g.DLS.envelope(p), S = e.s; poly = [[0, 0], [S.w, 0], [S.w, S.d], [0, S.d]]; roads = []; ['N', 'S', 'E', 'W'].forEach(k => { const w = +p['road' + k] || 0; if (!w) return; roads.push(k === 'S' ? [[-w, -w], [S.w + w, -w], [S.w + w, 0], [-w, 0]] : k === 'N' ? [[-w, S.d], [S.w + w, S.d], [S.w + w, S.d + w], [-w, S.d + w]] : k === 'W' ? [[-w, -w], [0, -w], [0, S.d + w], [-w, S.d + w]] : [[S.w, -w], [S.w + w, -w], [S.w + w, S.d + w], [S.w, S.d + w]]); }); }
+  const L = poly.map(q => rot(q, c, s)), LR = roads.map(r => r.map(q => rot(q, c, s)));
+  const G = gridPoly(L, LR, sb.front, sb.side);
+  const fr = { th, c, s, poly, roads, L, G, vMax: Math.max(...G.cols.flatMap(k => k.runs.map(r => r.y1)), -Infinity), vMin: Math.min(...G.cols.flatMap(k => k.runs.map(r => r.y0)), Infinity) };
+  Object.keys(_fr).length > 12 && Object.keys(_fr).forEach(k => delete _fr[k]);
+  return (_fr[key] = fr);
+}
+// 동 종류
+function typesOf(us) {
+  const core = 5.5, pair = 2 * us.uw + core;
+  return {
+    slab: { key: 'slab', label: '판상형', nMax: 35, dep: 12, lens: [pair, 2 * pair, 3 * pair].map(v => Math.round(v * 10) / 10), gx: 8, upf: L => Math.round(L / pair) * 2, stagger: false },
+    tower: { key: 'tower', label: '타워형', dep: 22, lens: [Math.round((2 * us.uw + 6) * 10) / 10], gx: 0, upf: () => 4, stagger: true }
+  };
+}
+// 줄 하나에 동 놓기
+function rowBlds(fr, T, vt, odd, inside) {
+  const out = [], dep = T.dep, cols = fr.G.cols;
+  const ok = cols.map(c => c.runs.some(r => r.y0 <= vt - dep + 1e-6 && r.y1 >= vt - 1e-6) && (!inside || inside(c.x + c.w / 2, vt - dep, vt)));
+  const spans = []; let sp = null;
+  cols.forEach((c, i) => { const contig = sp && Math.abs(cols[i - 1].x + cols[i - 1].w - c.x) < 1e-6; if (ok[i] && contig) sp[1] = c.x + c.w; else { if (sp) spans.push(sp); sp = ok[i] ? [c.x, c.x + c.w] : null; } });
+  if (sp) spans.push(sp);
+  spans.forEach(([a, b]) => {
+    if (T.stagger) {
+      // 엇갈림: 같은 줄 동 간격 = 동 폭 → 다음 줄은 그 사이에 (서로 마주보지 않음)
+      const L = T.lens[0], P = 2 * L, X0 = Math.floor(fr.G.cols[0].x / P) * P + (odd ? L : 0);
+      for (let x = X0 + Math.ceil((a - X0) / P) * P; x + L <= b + 1e-6; x += P) out.push({ u0: x, u1: x + L, v0: vt - dep, v1: vt, L });
+      return;
+    }
+    let rem = b - a; const pick = [];
+    while (rem >= T.lens[0] - 1e-6) { let L = T.lens[0]; T.lens.forEach(l => { if (l <= rem + 1e-6) L = l; }); pick.push(L); rem -= L + T.gx; }
+    if (!pick.length) return;
+    const used = pick.reduce((t, l) => t + l, 0) + (pick.length - 1) * T.gx; let x = a + (b - a - used) / 2;
+    pick.forEach(L => { out.push({ u0: x, u1: x + L, v0: vt - dep, v1: vt, L }); x += L + T.gx; });
+  });
+  return out;
+}
+// 동마다 법정 최고 높이
+function maxH(fr, b, all, env, hs, p) {
+  let H = hs.hLim;
+  // 인동: 북쪽에 투영이 겹치는 동까지 거리
+  let gap = Infinity; all.forEach(o => { if (o === b || o.v0 < b.v1 - 1e-6) return; if (Math.min(o.u1, b.u1) - Math.max(o.u0, b.u0) > 0.5) gap = Math.min(gap, o.v0 - b.v1); });
+  b.gapN = gap;
+  if (gap < Infinity) { if (gap < 10 - 1e-6) return 0; H = Math.min(H, env.light ? gap / (env.renew ? 0.8 : 1) : Infinity); }
+  // 채광: 앞뒤 창면 → 대지경계(도로 중심선)
+  if (env.light) {
+    let dn = Infinity, ds = Infinity;
+    fr.G.cols.forEach(c => { if (c.x + c.w <= b.u0 + 1e-6 || c.x >= b.u1 - 1e-6) return; const r = c.runs.find(rr => rr.y0 <= b.v0 + 1e-6 && rr.y1 >= b.v1 - 1e-6); if (!r) return; dn = Math.min(dn, r.top + r.rN / 2 - b.v1); ds = Math.min(ds, b.v0 - (r.bot - r.rS / 2)); });
+    H = Math.min(H, env.k * dn, env.k * ds);
+  }
+  // 정북 일조: 진북으로 띄운 점이 대지(또는 도로) 안이어야
+  if (env.sun && H > 0) {
+    const pts = [[b.u0, b.v1], [b.u1, b.v1], [b.u0, b.v0], [b.u1, b.v0], [(b.u0 + b.u1) / 2, b.v1]].map(q => unrot(q, fr.c, fr.s));
+    const okAt = h => pts.every(q => { const y = q[1] + sunSet(h, env.rule); return pip(q[0], y - 0.01, fr.poly) || fr.roads.some(r => pip(q[0], y, r)); });
+    while (H > 3 && !okAt(H)) H -= 3;
+    if (!okAt(H)) H = 0;
+  }
+  return H;
+}
+function layoutOnce(fr, T, d, off, env, hs, opt) {
+  const pitch = T.dep + d, bl = [];
+  for (let k = 0, vt = fr.vMax - off; vt - T.dep >= fr.vMin - 1e-6; k++, vt -= pitch) rowBlds(fr, T, vt, k % 2 === 1, opt.inside).forEach(b => { b.row = k; bl.push(b); });
+  if (!bl.length) return null;
+  const minN = opt.pN ? opt.pN + 3 : 5;
+  // 높이 → 층수 (주상복합은 포디움 2개 층 위로 주거층)
+  const nOf = H => opt.pN ? (H >= opt.pH + hs.fh ? Math.min(hs.nCap, opt.pN + Math.floor((H - opt.pH + 1e-6) / hs.fh)) : 0) : (H >= hs.f1 ? Math.min(hs.nCap, Math.floor((H - hs.f1 + 1e-6) / hs.fh) + 1) : 0);
+  const capT = T.nMax || 99, nOf2 = H => Math.min(capT, nOf(H));
+  bl.forEach(b => { b.n = nOf2(maxH(fr, b, bl, env, hs)); });
+  let keep = bl.filter(b => b.n >= minN);
+  if (!keep.length) return null;
+  // 지운 동 때문에 생긴 여유는 다시 계산 (북쪽 동이 빠지면 남쪽 동이 더 높아질 수 있음)
+  keep.forEach(b => { b.n = nOf2(maxH(fr, b, keep, env, hs)); });
+  keep = keep.filter(b => b.n >= minN);
+  return keep.length ? keep : null;
+}
+function trimFar(bl, maxFA, podA, pN, dep) {
+  const fa = C => podA + bl.reduce((t, b) => t + (b.u1 - b.u0) * (b.v1 - b.v0) * (Math.min(b.n, C) - pN), 0);
+  const top = Math.max(...bl.map(b => b.n));
+  let C = top; while (C > pN + 1 && fa(C) > maxFA + 1e-6) C--;
+  bl.forEach(b => { b.n = Math.min(b.n, C); });
+  // 그래도 넘으면 남쪽 동부터 뺌
+  while (bl.length > 1 && fa(C) > maxFA + 1e-6) { bl.sort((a, b) => a.v1 - b.v1); bl.shift(); }
+  return bl;
+}
+function bestLayout(p, env, hs, sb, T, ths, maxFA, maxBA, opt) {
+  let best = null;
+  ths.forEach(th => {
+    const fr = opt.frame ? opt.frame(th) : frameOf(p, th, sb);
+    if (!fr.G.cols.length) return;
+    const span = fr.vMax - fr.vMin;
+    for (let d = 10; d <= Math.min(110, span); d += 3) {
+      const pitch = T.dep + d;
+      for (let off = 0; off < Math.min(pitch, span); off += 4) {
+        let bl = layoutOnce(fr, T, d, off, env, hs, opt); if (!bl) continue;
+        const foot = bl.reduce((t, b) => t + (b.u1 - b.u0) * (b.v1 - b.v0), 0);
+        if (!opt.pN && foot > maxBA + 1e-6) continue;
+        bl = trimFar(bl.map(b => Object.assign({}, b)), maxFA, opt.podA || 0, opt.pN || 0);
+        const gfa = (opt.podA || 0) + bl.reduce((t, b) => t + (b.u1 - b.u0) * (b.v1 - b.v0) * (b.n - (opt.pN || 0)), 0);
+        const use = Math.min(gfa, maxFA), top = Math.max(...bl.map(b => b.n));
+        // 점수: 용적률 → (거의 같으면) 낮은 최고층 → 적은 동 수 → 대지축 정렬
+        const sc = use / maxFA * 1000 - top * 2 - bl.length * 0.5 - (opt.prefer != null ? Math.abs(th - opt.prefer) * 3 : 0);
+        if (!best || sc > best.sc) best = { sc, fr, bl, d, off, gfa, use, top };
+      }
+    }
+  });
+  return best;
 }
 function aptAlt(p, settings, i) {
-  const env = aptEnv(p), sb = setb(p), G = grid(p, sb.front, sb.side);
+  const env = aptEnv(p), sb = setb(p), hs = heights(p, env), us = unitSpec(env.d), TY = typesOf(us);
   const area = +p.area || 0, zl = g.DLS.zoneLimit(p.zone, area), maxBA = area * ((+((p.plan || {}).bcr) || zl[0])) / 100, maxFA = area * ((+((p.plan || {}).far) || zl[1])) / 100;
-  const hs = heights(p, env), mixed = i === 2 && (isCom(p.zone) || /준주거/.test(p.zone) || env.d.kind !== 'apt');
-  if (!G.cols.length) return null;
-  let yMax = Math.max(...G.cols.flatMap(c => c.runs.map(r => r.y1))), yMin = Math.min(...G.cols.flatMap(c => c.runs.map(r => r.y0)));
-  let podium = [], pH = 0, pN = 0;
-  if (mixed) {
-    // 주상복합: 1·2층 상가 포디움(건폐율 한도, 일반 이격) + 상부 타워
+  const SG = g.DLS.sitegeo, poly0 = p.fit && p.polygon && p.polygon.length > 2 && SG ? SG.shift(p, [p.polygon])[0] : null;
+  const ths = poly0 ? axes(poly0) : [0], siteAxis = ths.length > 1 ? ths[1] : 0;
+  const mixed = i === 2 && (isCom(p.zone) || /준주거/.test(p.zone) || env.d.kind !== 'apt');
+  let res, T, podium = [], pN = 0, pH = 0;
+  if (i === 0) {
+    // 판상형: 줄 맞춤 + 엇갈림(동 길이별) 중 가장 나은 것
+    [TY.slab].concat(TY.slab.lens.slice(0, 2).map(L => Object.assign({}, TY.slab, { lens: [L], stagger: true }))).forEach(t => {
+      const r = bestLayout(p, env, hs, sb, t, ths, maxFA, maxBA, { prefer: siteAxis });
+      if (r && (!res || r.sc > res.sc)) { res = r; T = t; }
+    });
+  }
+  else if (i === 1) { T = TY.tower; res = bestLayout(p, env, hs, sb, T, ths, maxFA, maxBA, { prefer: siteAxis }); }
+  else if (!mixed) { T = TY.slab; const alt = Math.abs(siteAxis) > 0.05 ? 0 : (ths[2] != null ? ths[2] : siteAxis); res = bestLayout(p, env, hs, sb, T, [alt], maxFA, maxBA, {}); res && (res.note = alt === 0 ? '정남향' : '대지축'); }
+  else {
+    // 주상복합: 대지축 좌표에서 1·2층 상가 포디움(건폐율 한도) + 그 위 타워
+    T = TY.tower; pN = 2; pH = (+env.d.f1H || 5.5) + 4.5;
     const base = g.DLS.calc_setbacks ? g.DLS.calc_setbacks(p) : { front: 1, side: 0.5 };
-    const G2 = grid(Object.assign({}, p), base.front, base.side);
-    const cols = G2.cols.flatMap(c => c.runs.map(r => [c.x, r.y0, c.x + c.w, r.y1, r.top + r.rN, r.rN ? 1 : 0, r.top]));
-    podium = trim(maxRects(cols, { n: 2, minW: 12, minD: 12, frac: 0.25, res: G2.cw }), maxBA - 2).map(q => [Math.ceil(q[0] * 10) / 10, Math.ceil(q[1] * 10) / 10, Math.floor(q[2] * 10) / 10, Math.floor(q[3] * 10) / 10]);
-    pN = 2; pH = (+env.d.f1H || 5.5) + 4.5;
+    let pick = null;
+    ths.forEach(th => {
+      const F = frameOf(p, th, { front: base.front, side: base.side });
+      const cols = F.G.cols.flatMap(c => c.runs.map(r => [c.x, r.y0, c.x + c.w, r.y1, r.top, 0, r.top]));
+      const rs = trim(maxRects(cols, { n: 3, minW: 15, minD: 15, frac: 0.15, res: 1 }), maxBA - 2);
+      const a = rs.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0);
+      if (!pick || a > pick.a + 1) pick = { a, rs, th };
+    });
+    podium = pick ? pick.rs : [];
+    const podA = podium.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0) * pN;
+    const inside = (x, v0, v1) => podium.some(q => x >= q[0] && x <= q[2] && v0 >= q[1] - 1e-6 && v1 <= q[3] + 1e-6);
+    res = pick ? bestLayout(p, env, hs, sb, T, [pick.th], maxFA, Infinity, { pN, pH, podA, inside }) : null;
   }
-  // 주상복합: 타워는 포디움 위에서만 — 1m 줄을 포디움 범위로 자름
-  const G1 = mixed ? { cw: G.cw, cols: grid(p, sb.front, sb.side).cols.map(c => ({ x: c.x, w: c.w, runs: c.runs.flatMap(r => podium.filter(q => c.x >= q[0] - 1e-6 && c.x + c.w <= q[2] + 1e-6).map(q => Object.assign({}, r, { y0: Math.max(r.y0, q[1]), y1: Math.min(r.y1, q[3]) })).filter(r => r.y1 - r.y0 >= 1)) })).filter(c => c.runs.length) } : G;
-  const T = Object.assign({}, i === 1 || mixed ? TYPES.tower : TYPES.slab);
-  let bestR = null;
-  for (let n = Math.max(5, pN + 3); n <= hs.nMax; n++) {
-    const H = mixed ? pH + (n - pN) * hs.fh : hs.H(n);
-    if (hs.hLim.length && H > Math.min(...hs.hLim) + 1e-6) break;
-    const Tn = Object.assign({}, T);
-    if (Tn.tower) Tn.gx = env.light ? g.DLS.devel.spacing('face', H, H, env.renew).need : Math.max(10, H * 0.25);
-    const cls = [{ n, H }];
-    if (i === 2 && !mixed) { const nl = Math.max(5, Math.ceil(n / 2)); if (nl < n) cls.push({ n: nl, H: hs.H(nl) }); }
-    let rows = place(G1, Tn, cls, env, yMax, yMin);
-    if (i === 2 && !mixed && (cls.length < 2 || new Set(rows.map(r => r.yt)).size < 2 || rows.every(r => r.ci === 0))) continue;   // 남저북고는 높낮이 다른 줄이 2줄 이상일 때만
-    let blds = rows.flatMap(r => r.bl.map(b => ({ x0: b[0], x1: b[1], y1: r.yt, y0: r.yt - Tn.dep, n: cls[r.ci].n, H: cls[r.ci].H })));
-    const resA = blds.reduce((t, b) => t + (b.x1 - b.x0) * (b.y1 - b.y0) * (b.n - pN), 0), podA = podium.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0) * pN;
-    const gfa = resA + podA, use = Math.min(gfa, maxFA);
-    if (!bestR || use > bestR.use + 1 || (Math.abs(use - bestR.use) <= 1 && n < bestR.n)) bestR = { n, H, blds, gfa, use, T: Tn };
-    if (gfa >= maxFA * 1.02 && bestR.use >= maxFA - 1) break;   // 한도에 닿으면 더 높일 필요 없음
-  }
-  if (!bestR || !bestR.blds.length) return null;
-  // 용적률 맞추기: 남쪽 동부터 층수를 낮춤 (남저북고, 간격은 더 넉넉해짐)
-  let blds = bestR.blds.sort((a, b) => a.y1 - b.y1 || a.x0 - b.x0);
-  const podA = podium.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0) * pN;
-  const fa = () => podA + blds.reduce((t, b) => t + (b.x1 - b.x0) * (b.y1 - b.y0) * (b.n - pN), 0);
-  const minN = Math.max(5, pN + 1);
-  for (const b of blds) {
-    while (fa() > maxFA + 1e-6 && b.n > minN) { b.n--; b.H = mixed ? pH + (b.n - pN) * hs.fh : hs.H(b.n); }
-    if (fa() <= maxFA + 1e-6) break;
-  }
-  while (fa() > maxFA + 1e-6 && blds.length > 1) blds = blds.slice(1);   // 그래도 넘으면 남쪽 동을 뺌
-  // 건폐율
-  const foot0 = podium.length ? podium : blds.map(b => [b.x0, b.y0, b.x1, b.y1]);
-  // 층별 사각형
-  const maxN = Math.max(pN, ...blds.map(b => b.n)), floors = [];
-  let z = 0;
+  if (!res || !res.bl.length) return null;
+  const fr = res.fr, c = fr.c, s = fr.s, W = q => unrot(q, c, s), R4 = (u0, v0, u1, v1) => [W([u0, v0]), W([u1, v0]), W([u1, v1]), W([u0, v1])];
+  const bl = res.bl.slice().sort((a, b) => b.v1 - a.v1 || a.u0 - b.u0);
+  const Hof = n => pN ? pH + (n - pN) * hs.fh : hs.f1 + (n - 1) * hs.fh;
+  // 동 그리기 재료: 외곽, 세대 칸 선, 코어
+  const blds = bl.map((b, k) => {
+    const L = b.u1 - b.u0, lines = [], cores = [];
+    if (T.key === 'slab') {
+      const pairs = Math.max(1, Math.round(L / (2 * us.uw + 5.5)));
+      const pw = L / pairs;
+      for (let j = 0; j < pairs; j++) {
+        const x0 = b.u0 + j * pw, xc = x0 + pw / 2;
+        if (j) lines.push([W([x0, b.v0]), W([x0, b.v1])]);
+        cores.push(R4(xc - 2.75, b.v1 - 6.5, xc + 2.75, b.v1));                 // 북측 계단실 코어
+        lines.push([W([xc - 2.75, b.v0]), W([xc - 2.75, b.v1 - 6.5])], [W([xc + 2.75, b.v0]), W([xc + 2.75, b.v1 - 6.5])]);
+      }
+    } else {
+      const xc = (b.u0 + b.u1) / 2, vc = (b.v0 + b.v1) / 2;
+      cores.push(R4(xc - 3.5, vc - 3.5, xc + 3.5, vc + 3.5));
+      lines.push([W([xc, b.v0]), W([xc, vc - 3.5])], [W([xc, vc + 3.5]), W([xc, b.v1])], [W([b.u0, vc]), W([xc - 3.5, vc])], [W([xc + 3.5, vc]), W([b.u1, vc])]);
+    }
+    const upf = T.upf(L);
+    return { name: (101 + k) + '동', n: b.n, H: r1(Hof(b.n)), poly: R4(b.u0, b.v0, b.u1, b.v1), lines, cores, loc: [b.u0, b.v0, b.u1, b.v1], upf, units: upf * (b.n - pN), gapN: b.gapN < Infinity ? r1(b.gapN) : null, area: r1(L * (b.v1 - b.v0)) };
+  });
+  const podPolys = podium.map(q => R4(q[0], q[1], q[2], q[3]));
+  const podA1 = podium.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0);
+  // 층별 (다각형 + 진북 기준 바운딩 사각형)
+  const aabb = P => [Math.min(...P.map(q => q[0])), Math.min(...P.map(q => q[1])), Math.max(...P.map(q => q[0])), Math.max(...P.map(q => q[1]))];
+  const topAt = x => { let t = -Infinity; const pl = fr.poly; for (let k = 0, j = pl.length - 1; k < pl.length; j = k++) { const [xi, yi] = pl[k], [xj, yj] = pl[j]; if ((xi > x) !== (xj > x)) t = Math.max(t, yi + (x - xi) * (yj - yi) / (xj - xi)); } return t; };
+  const maxN = Math.max(pN, ...blds.map(b => b.n)), floors = []; let z = 0;
   for (let f = 1; f <= maxN; f++) {
-    const fh = f === 1 ? (mixed ? +env.d.f1H || 5.5 : hs.f1) : f <= pN ? 4.5 : hs.fh;
-    const rects = (f <= pN ? podium : blds.filter(b => b.n >= f).map(b => [b.x0, b.y0, b.x1, b.y1])).map(q => [r1(q[0]), r1(q[1]), r1(q[2]), r1(q[3]), 0, 0, 0]);
-    const a = rects.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0);
-    floors.push({ f, rects, area: Math.floor(a * 10 + 1e-6) / 10, z0: z, z1: z + fh, use: f <= pN ? '근린생활시설' : (env.d.kind === 'ot' ? '업무시설' : env.d.kind === 'hotel' ? '숙박시설' : env.d.kind === 'office' ? '업무시설' : '공동주택') });
+    const fh = pN ? (f === 1 ? (+env.d.f1H || 5.5) : f <= pN ? 4.5 : hs.fh) : (f === 1 ? hs.f1 : hs.fh);
+    const polys = f <= pN ? podPolys : blds.filter(b => b.n >= f).map(b => b.poly);
+    const rects = polys.map(P => { const r = aabb(P), t = topAt((r[0] + r[2]) / 2); return [r1(r[0]), r1(r[1]), r1(r[2]), r1(r[3]), r1(t), 0, r1(t)]; });
+    const a = f <= pN ? podA1 : blds.filter(b => b.n >= f).reduce((t, b) => t + b.area, 0);
+    floors.push({ f, polys, rects, area: Math.floor(a * 10 + 1e-6) / 10, z0: z, z1: z + fh, use: f <= pN ? '근린생활시설' : (env.d.kind === 'ot' || env.d.kind === 'office' ? '업무시설' : env.d.kind === 'hotel' ? '숙박시설' : '공동주택') });
     z += fh;
   }
-  // 사선 단면용 정북 경계
-  floors.forEach(fl => fl.rects.forEach(q => { const cx = (q[0] + q[2]) / 2, c = G1.cols.find(cc => cx >= cc.x && cx < cc.x + cc.w); const r = c && c.runs.find(rr => rr.y0 <= q[1] + 1e-6 && rr.y1 >= q[3] - 1e-6); if (r) { q[4] = r1(r.top + r.rN); q[5] = r.rN ? 1 : 0; q[6] = r1(r.top); } }));
-  const foot = foot0.map(q => [r1(q[0]), r1(q[1]), r1(q[2]), r1(q[3])]);
-  const ba = r1(foot.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0));
+  const footPolys = pN ? podPolys : blds.map(b => b.poly);
+  const foot = footPolys.map(P => aabb(P).map(r1));
+  const ba = r1(pN ? podA1 : blds.reduce((t, b) => t + b.area, 0));
   const gfa = r1(floors.reduce((t, f) => t + f.area, 0)), height = r1(Math.max(...blds.map(b => b.H), pH));
-  // 동 이름: 북서쪽부터 101동
-  const named = blds.slice().sort((a, b) => b.y1 - a.y1 || a.x0 - b.x0).map((b, k) => ({ r: [r1(b.x0), r1(b.y0), r1(b.x1), r1(b.y1)], n: b.n, H: r1(b.H), name: (101 + k) + '동' }));
-  // 줄 사이 실제 간격 · 필요 간격
-  const gaps = [];
-  named.forEach(a => named.forEach(b => { if (b.r[3] < a.r[1] - 1e-6 && Math.min(a.r[2], b.r[2]) - Math.max(a.r[0], b.r[0]) > 1) { const d = a.r[1] - b.r[3], need = rowGap(env, a.H, b.H); gaps.push({ a: a.name, b: b.name, d: r1(d), need: r1(need) }); } }));
-  const tight = gaps.reduce((m, x) => (!m || x.d - x.need < m.d - m.need ? x : m), null);
-  // 주차·세대: 사업수지 모듈과 같은 산식
-  const resGfa = gfa - podA;
+  // 주차·세대: 사업수지 모듈과 같은 산식 (세대수는 배치상 세대 칸으로도 셈)
   let need = 0, hh = 0, ug = 0, cap = 0;
   try {
-    const dv = env.d, R = g.DLS.devel.bonus(p), F = g.DLS.devel.feas(p, settings, R, gfa);
-    need = F.park; hh = F.hh; const f = dv.f, ugA = area * (+f.ugBcr || 80) / 100, per = +f.perStall || 35;
+    const R = g.DLS.devel.bonus(p), F = g.DLS.devel.feas(p, settings, R, gfa), f = env.d.f;
+    need = F.park; hh = F.hh; const ugA = area * (+f.ugBcr || 80) / 100, per = +f.perStall || 35;
     ug = Math.max(1, Math.ceil(need * per / ugA - 1e-9)); cap = ug * Math.floor(ugA / per);
   } catch (e) { /* 사업수지 모듈 없음 */ }
-  const T0 = bestR.T, nm = ['A안 · 판상형 남향', 'B안 · 타워형', mixed ? 'C안 · 주상복합 (포디움+타워)' : 'C안 · 남저북고 판상형'][i];
-  const rule = env.light ? `인동 ${env.renew ? '0.8' : '1'}배(조례 제43조③)` : '일반·중심상업(인동·채광 법정 제외, 계획 간격 0.25H·10m 이상)';
+  const unitsGeo = blds.reduce((t, b) => t + b.units, 0);
+  // 주출입: 가장 넓고 긴 접도 변 (지하주차장 램프도 이쪽)
+  let entry = null;
+  fr.G.edges.filter(E => E.road).forEach(E => { const L = Math.hypot(E.b[0] - E.a[0], E.b[1] - E.a[1]), sc = (E.w || 1) * Math.min(L, 40); if (L > 8 && (!entry || sc > entry.sc)) entry = { sc, E }; });
+  if (entry) {
+    const E = entry.E, m = [(E.a[0] + E.b[0]) / 2, (E.a[1] + E.b[1]) / 2], L = Math.hypot(E.b[0] - E.a[0], E.b[1] - E.a[1]);
+    let nx = (E.b[1] - E.a[1]) / L, ny = -(E.b[0] - E.a[0]) / L; if (!pip(m[0] + nx * 0.5, m[1] + ny * 0.5, fr.L)) { nx = -nx; ny = -ny; }
+    const wp = unrot(m, c, s), wn = unrot([nx, ny], c, s);
+    entry = { p: [r1(wp[0]), r1(wp[1])], n: [wn[0], wn[1]], w: E.w ? Math.round(E.w) : 0 };
+  }
+  const deg = Math.round(fr.th * 180 / Math.PI);
+  const orient = deg === 0 ? '정남향' : `남향에서 ${Math.abs(deg)}° ${deg > 0 ? '동' : '서'}쪽으로 (대지축)`;
+  const nm = ['A안 · 판상형', 'B안 · 타워형(엇갈림)', mixed ? 'C안 · 주상복합(포디움+타워)' : `C안 · 판상형 ${res.note || ''}`][i];
+  const LT = env.light, tight = blds.filter(b => b.gapN != null).reduce((m, b) => (!m || b.gapN < m.gapN ? b : m), null);
   const desc = [
-    i === 0 ? `깊이 ${T0.dep}m 판상동을 남향으로, 측벽 간 ${T0.gx}m` : i === 1 || mixed ? `타워 ${T0.len}×${T0.dep}m${named.length > 1 ? `, 동 간격 ${r1(T0.gx)}m` : ''}${env.light ? ' (창 있는 면끼리 인동 1배)' : ''}` : '북측 고층·남측 저층으로 인동거리를 줄여 동수를 늘림',
-    mixed ? `1·2층 상가 포디움 ${r1(podium.reduce((t, q) => t + (q[2] - q[0]) * (q[3] - q[1]), 0))}㎡` : '',
-    `${named.length}개 동 · 최고 ${Math.max(...named.map(b => b.n))}층 ${height}m`,
-    hh ? `약 ${hh}세대 · 주차 ${need}대(지하 ${ug}층)` : '',
-    `이격 건축선 ${sb.front}m·인접 ${sb.side}m · ${rule}${env.sun ? ' · 정북일조' : ''}${env.light ? ` · 채광 ${env.k}배` : ''}`,
-    tight ? `가장 가까운 줄 ${tight.a}–${tight.b} ${tight.d}m (필요 ${tight.need}m)` : ''
+    T.key === 'slab' ? `계단실형 2호 조합 판상동(깊이 ${T.dep}m), ${orient}` : `4호 조합 타워(${T.lens[0]}×${T.dep}m) 엇갈림 배치, ${orient}`,
+    pN ? `1·2층 상가 포디움 ${r1(podA1)}㎡` : '',
+    `${blds.length}개 동 · ${Math.min(...blds.map(b => b.n))}~${Math.max(...blds.map(b => b.n))}층`,
+    hh ? `약 ${hh}세대 · 주차 ${need}대(지하 ${ug}층)` : ''
   ].filter(Boolean).join(' · ');
   const alt = {
-    i, name: nm, desc, foot, floors, env: g.DLS.envelope(p), height, ba, gfa,
+    i, name: nm, desc, foot, footPolys, floors, env: g.DLS.envelope(p), height, ba, gfa,
     bcr: area ? r1(ba / area * 100) : 0, far: area ? r1(gfa / area * 100) : 0, maxBcr: r1(maxBA / area * 100), maxFar: r1(maxFA / area * 100), pilotiArea: 0,
-    blds: named, podium: podium.length ? podium.map(q => [r1(q[0]), r1(q[1]), r1(q[2]), r1(q[3])]) : null, gaps, sb, apt: true, hh,
+    blds, podium: podPolys.length ? podPolys : null, entry, sb, apt: true, hh, unitsGeo, type: T.key, th: fr.th, orient, us,
+    gaps: blds.filter(b => b.gapN != null).map(b => ({ a: b.name, d: b.gapN, H: b.H })),
+    law: { LT, k: env.k, sun: env.sun, renew: env.renew, tight: tight ? { name: tight.name, d: tight.gapN, H: tight.H } : null },
     parking: { need, cap, stalls: [], byUse: {}, house: null, ug, accessible: need >= 10 ? Math.max(1, Math.round(need * 0.03)) : 0 }
   };
-  if (ba > maxBA + 0.5) alt.desc += ' · 건폐율 초과 — 동 수 줄여야 함';
   return alt;
 }
 function trim(rs, target) {
-  // 넓은 것부터 채우고 마지막 사각형은 남쪽을 깎아 target 이하로
   const out = []; let t = 0;
   rs.forEach(q => {
     const a = (q[2] - q[0]) * (q[3] - q[1]); if (t >= target - 1e-6) return;
     if (t + a <= target) { out.push(q); t += a; return; }
-    const need = target - t, dep = need / (q[2] - q[0]); if (dep >= 6) { const o = q.slice(); o[1] = q[3] - dep; out.push(o); t = target; }
+    const need = target - t, dep = need / (q[2] - q[0]); if (dep >= 8) { const o = q.slice(); o[1] = q[3] - dep; out.push(o); t = target; }
   });
   return out;
 }
+const _memo = { k: '', v: null };
 function aptAlts(p, settings) {
+  const k = JSON.stringify([p.id, p.zone, p.area, (p.polygon || []).length, p.polygon && p.polygon[0], p.fit, p.front, p.side, p.sunRule, p.sunSkip, p.plan, p.dv, (p.roadPolys || []).length, p.roadN, p.roadS, p.roadE, p.roadW]);
+  if (_memo.k === k) return _memo.v;
+  const v = aptAlts0(p, settings); _memo.k = k; _memo.v = v; return v;
+}
+function aptAlts0(p, settings) {
   const out = [0, 1, 2].map(i => { try { return aptAlt(p, settings, i); } catch (e) { console.warn('배치대안', i, e); return null; } });
   return out.every(Boolean) ? out : null;
 }
-g.DLS = Object.assign(g.DLS || {}, { layout: { maxRects, bestRect, grid, aptAlts, aptAlt, rowGap, TYPES } });
+g.DLS = Object.assign(g.DLS || {}, { layout: { maxRects, bestRect, grid, aptAlts, aptAlt, axes, frameOf } });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -233,6 +233,121 @@ function outlineSegs(rects) {
   for (let j = 0; j <= ny; j++) { let st = null; for (let i = 0; i <= nx; i++) { const e = i < nx && C(i, j - 1) !== C(i, j); if (e && st == null) st = i; if (!e && st != null) { segs.push([xs[st], ys[j], xs[i], ys[j]]); st = null; } } }
   return segs;
 }
+// 공동주택 매스 투시(등각): 대지·도로 위에 동을 층수대로 세움
+function aptAxo(p, a, theme) {
+  const pr = theme === 'print' || (theme !== 'dark' && !(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches));
+  const C0 = Math.cos(Math.PI / 6), iso = (x, y, z) => [(x - y) * C0, -(x + y) * 0.5 - z];
+  const site = D.sitePolygon(p, a.env.s), rp = D.roadPolys ? D.roadPolys(p) || [] : [];
+  const pts = [], PL = (list, st) => { const q = list.map(v => iso(v[0], v[1], v[2] || 0)); pts.push(...q); return `<polygon points="${q.map(v => v[0].toFixed(2) + ',' + v[1].toFixed(2)).join(' ')}" ${st} vector-effect="non-scaling-stroke"/>`; };
+  const col = pr ? { g: '#e6efe1', gs: '#9fb59a', r: '#e9ebee', w1: '#d7dce3', w2: '#bfc6d0', top: '#f4f6f8', st: '#374151', pod: '#efe9dc', fl: 'rgba(55,65,81,.16)' } : { g: 'rgba(79,191,138,.14)', gs: 'rgba(79,191,138,.5)', r: '#1b2a47', w1: 'rgba(233,246,246,.22)', w2: 'rgba(233,246,246,.12)', top: 'rgba(233,246,246,.36)', st: '#e9f6f6', pod: 'rgba(242,196,107,.2)', fl: 'rgba(233,246,246,.14)' };
+  let o = rp.map(r => PL(r, `fill="${col.r}" stroke="none"`)).join('') + PL(site, `fill="${col.g}" stroke="${col.gs}" stroke-width=".8"`);
+  // 덩어리: [다각형, z0, z1, 지붕색, 층선 간격]
+  const fh = (a.us && a.floors.length > 2) ? a.floors[a.floors.length - 1].z1 - a.floors[a.floors.length - 1].z0 : 3;
+  const pod = a.podium ? a.podium.map(q => [q, 0, a.floors[1] ? a.floors[1].z1 : 10, col.pod, 0]) : [];
+  const z0 = a.podium && a.floors[1] ? a.floors[1].z1 : 0;
+  const bl = a.blds.map(b => [b.poly, z0, b.H, col.top, fh]);
+  const masses = pod.concat(bl).sort((m, n) => { const c = q => q[0].reduce((t, v) => t + v[0] + v[1], 0) / q[0].length; return c(n) - c(m); });
+  masses.forEach(([P4, za, zb, top, step]) => {
+    const n = P4.length, ccw = P4.reduce((t, q, i) => t + q[0] * P4[(i + 1) % n][1] - P4[(i + 1) % n][0] * q[1], 0) > 0;
+    P4.forEach((q, i) => {
+      const r = P4[(i + 1) % n], nx = ccw ? r[1] - q[1] : q[1] - r[1], ny = ccw ? q[0] - r[0] : r[0] - q[0];
+      if (nx + ny >= 0) return;   // 보는 쪽(남서)으로 향한 면만
+      const shade = Math.abs(nx) > Math.abs(ny) ? col.w2 : col.w1;
+      o += PL([[q[0], q[1], za], [r[0], r[1], za], [r[0], r[1], zb], [q[0], q[1], zb]], `fill="${shade}" stroke="${col.st}" stroke-width=".7"`);
+      if (step) for (let z = za + step; z < zb - 0.1; z += step) { const A = iso(q[0], q[1], z), B = iso(r[0], r[1], z); o += `<line x1="${A[0].toFixed(2)}" y1="${A[1].toFixed(2)}" x2="${B[0].toFixed(2)}" y2="${B[1].toFixed(2)}" stroke="${col.fl}" stroke-width=".5" vector-effect="non-scaling-stroke"/>`; }
+    });
+    o += PL(P4.map(q => [q[0], q[1], zb]), `fill="${top}" stroke="${col.st}" stroke-width=".8"`);
+  });
+  a.blds.forEach(b => { const c = b.poly.reduce((t, v) => [t[0] + v[0] / 4, t[1] + v[1] / 4], [0, 0]), q = iso(c[0], c[1], b.H + 4); pts.push(q); o += `<text x="${q[0].toFixed(1)}" y="${q[1].toFixed(1)}" font-size="4.2" text-anchor="middle" fill="${col.st}" font-weight="700">${b.n}F</text>`; });
+  const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs) - 4, y0 = Math.min(...ys) - 6;
+  return `<svg class="plan" viewBox="${x0} ${y0} ${Math.max(...xs) - x0 + 4} ${Math.max(...ys) - y0 + 4}" role="img" aria-label="${h(a.name)} 매스">${o}</svg>`;
+}
+// 동별 세대수: 사업성 검토 세대수(평형·전용률 기준)를 동 연면적(주거층) 비례로 나눔 — 보고서 숫자를 하나로
+function aptUnits(a) {
+  const pN = a.podium ? 2 : 0, g = a.blds.map(b => b.area * (b.n - pN)), T = g.reduce((t, v) => t + v, 0) || 1, H = a.hh || a.unitsGeo || 0;
+  const out = g.map(v => Math.floor(H * v / T)); let r = H - out.reduce((t, v) => t + v, 0);
+  g.map((v, i) => [H * v / T - out[i], i]).sort((x, y) => y[0] - x[0]).forEach(([, i]) => { if (r > 0) { out[i]++; r--; } });
+  return out;
+}
+// 보고서용 (한 쪽에 들어가게 두 쪽으로 나눔)
+function aptReport(p, a) {
+  const f = n => num(n, 1), L = a.law || {};
+  const k = (l, v) => `<div style="border-top:1px solid #d1d5db;padding:4px 0"><div style="font-size:10px;color:#6b7280">${l}</div><div style="font-size:15px;font-weight:700">${v}</div></div>`;
+  const p1 = `<div style="display:grid;grid-template-columns:1.15fr 1fr;gap:10px"><div class="pfig">${planSvg(p, a, a.name, 'print')}</div><div class="pfig">${aptAxo(p, a, 'print')}</div></div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:8px">${k('건폐율', `${a.bcr}% <small style="font-weight:400;color:#6b7280">/ ${a.maxBcr}%</small>`)}${k('용적률', `${a.far}% <small style="font-weight:400;color:#6b7280">/ ${a.maxFar}%</small>`)}${k('연면적(지상)', f(a.gfa) + '㎡')}${k('동 · 층수', `${a.blds.length}개 동 · ${Math.min(...a.blds.map(b => b.n))}~${Math.max(...a.blds.map(b => b.n))}층`)}${k('세대 · 주차', `${num(a.hh || a.unitsGeo)}세대 · ${num(a.parking.need)}대`)}</div>
+    <p class="pcap">${h(a.desc)} · 배치 방향 ${h(a.orient || '')}. 동 명암은 층수(진할수록 높음), 점선 치수는 북측 마주보는 동까지 거리입니다.</p>`;
+  const U = aptUnits(a);
+  const rows = a.blds.map((b, i) => [b.name, b.n + '층', f(b.H) + 'm', '약 ' + num(U[i]), f(b.area), f(b.area * b.n), b.gapN == null ? '—' : `${f(b.gapN)}m (남쪽 동 높이 ${f(b.H)}m 이하 ✓)`]);
+  rows.push(['계', '', '', num(U.reduce((t, v) => t + v, 0)), f(a.blds.reduce((t, b) => t + b.area, 0)), f(a.blds.reduce((t, b) => t + b.area * b.n, 0)), '']);
+  const law = [
+    ['대지 안의 공지', `건축선 ${a.sb.front}m · 인접대지경계선 ${a.sb.side}m 이격 (부산 건축조례 별표4, 아파트)`],
+    ['인동거리', L.LT ? `마주보는 두 동 사이 거리 ≥ 남쪽 동 높이 × ${L.renew ? '0.8' : '1'}, 10m 이상 (영 제86조③2 가·나목, 부산 조례 제43조③). 투영이 겹치지 않는 동은 마주보지 않음. 측벽은 창 없는 벽(라목 8m)` : '일반·중심상업지역 공동주택 — 적용 제외 (법 제61조②)'],
+    ['채광 방향 높이', L.LT ? `각 부분 높이 ≤ 창면에서 인접대지경계선(도로는 중심선)까지 수평거리 × ${L.k}배 (영 제86조③1)` : '적용 제외'],
+    ['정북 일조', L.sun ? '정북 방향 인접대지경계선에서 높이 10m 이하 1.5m, 10m 초과 높이의 1/2 이상 (법 제61조①, 부산 조례 제43조①)' : '전용·일반주거지역이 아님 — 해당 없음'],
+    ['주차', `필요 ${num(a.parking.need)}대 (주택건설기준 제27조·부산 주차장조례 별표7) · 지하 ${a.parking.ug}층 개략`]
+  ];
+  const p2 = `<div style="font-size:11px">${tbl(['동', '층수', '높이', '세대수', '건축면적(㎡)', '연면적(㎡)', '북측 인동거리'], rows, [3, 4, 5])}
+    <p class="pcap">세대수는 평형 구성·전용률로 산정한 사업성 검토 세대수(${num(a.hh)}세대)를 동별 주거 연면적 비율로 나눈 개략값입니다.</p>
+    <h4 style="margin:8px 0 2px">법규 적용</h4>${tbl(['항목', '적용 기준'], law.map(r => [`<b>${r[0]}</b>`, r[1]]))}
+    <p class="pcap">세대별 동지 일조(9~15시 연속 2시간), 지하주차장 램프·동선, 소방차 진입은 계획설계에서 확인합니다.</p></div>`;
+  return [['배치 계획 — ' + a.name, p1], ['배치 계획 — 동별 개요 · 법규', p2]];
+}
+// 공동주택 선택안 상세: 큰 배치도 · 매스 · 동별 표 · 법규 판정
+function aptDetail(p, a, theme) {
+  const L = a.law || {}, f = n => num(n, 1);
+  const U = aptUnits(a);
+  const rows = a.blds.map((b, i) => [b.name, b.n + '층', f(b.H) + 'm', '약 ' + num(U[i]), f(b.area) + '㎡', f(b.area * b.n) + '㎡', b.gapN == null ? '북측 마주보는 동 없음' : `${f(b.gapN)}m ${L.LT ? (b.H * (L.renew ? 0.8 : 1) <= b.gapN + 0.05 ? '≥ 남쪽 동 높이 ' + f(b.H) + 'm ✓' : '부족') : ''}`]);
+  const tot = ['계', '', '', num(U.reduce((t, v) => t + v, 0)), f(a.blds.reduce((t, b) => t + b.area, 0)) + '㎡', f(a.blds.reduce((t, b) => t + b.area * b.n, 0)) + '㎡', ''];
+  const law = [
+    ['대지 안의 공지', `건축선 ${a.sb.front}m · 인접대지 ${a.sb.side}m 이격 (조례 별표4 · 아파트)`],
+    ['인동거리', L.LT ? `남쪽 동 높이 ≤ 북쪽 마주보는 동까지 거리 (영 제86조③2 가·나목, 부산 조례 제43조③ ${L.renew ? '0.8' : '1'}배) · 투영이 겹치지 않는 동은 마주보지 않음 · 측벽은 창 없는 벽 가정(8m)` : '일반·중심상업지역 공동주택 — 적용 제외'],
+    ['채광 방향 높이', L.LT ? `높이 ≤ 창면에서 인접대지경계선(도로는 중심선)까지 × ${L.k}배 (영 제86조③1) — 동마다 적용` : '적용 제외'],
+    ['정북 일조', L.sun ? '진북 방향 대지경계선에서 높이 10m 이하 1.5m, 초과 높이의 1/2 (부산 조례 제43조①) — 동마다 적용' : '전용·일반주거지역 아님 — 해당 없음'],
+    ['층수', a.type === 'slab' ? '판상형 35층 이하로 계획(계획 기준)' : '용도지역·지구단위계획 층수 한도 내']
+  ];
+  return `<div class="card" style="margin-top:14px"><div class="ttl"><h3>${h(a.name)} — 배치 계획</h3><span class="chip">${h(a.orient || '')}</span></div>
+    <div class="grid g2"><div class="fig">${planSvg(p, a, a.name, theme)}</div><div class="fig">${aptAxo(p, a, theme)}</div></div>
+    <div class="grid g4" style="margin:14px 0">${kpi('건폐율', a.bcr, '%', `한도 ${a.maxBcr}%`)}${kpi('용적률', a.far, '%', `한도 ${a.maxFar}%`)}${kpi('동 · 최고층', a.blds.length + '개 동', `${Math.max(...a.blds.map(b => b.n))}층`, `${Math.min(...a.blds.map(b => b.n))}~${Math.max(...a.blds.map(b => b.n))}층 · 최고 ${a.height}m`)}${kpi('세대 · 주차', num(a.hh || a.unitsGeo), '세대', `주차 ${num(a.parking.need)}대 · 지하 ${a.parking.ug}층`)}</div>
+    ${tbl(['동', '층수', '높이', '세대수', '건축면적', '연면적', '북측 인동거리'], rows.concat([tot]), [3, 4, 5])}
+    <p class="sample" style="margin:8px 0 14px">세대수는 사업성 검토 세대수(${num(a.hh)}세대, 평형 구성·전용률 기준)를 동별 주거 연면적 비율로 나눈 개략값입니다.</p>
+    ${tbl(['검토 항목', '적용 기준'], law.map(r => [`<b>${r[0]}</b>`, r[1]]))}</div>`;
+}
+// 공동주택 배치도: 조경 바탕 · 동(층수 명암) · 세대 칸·코어 · 동 이름/층수 · 인동거리 치수 · 주출입
+function aptPlan(a, k) {
+  const { P, Y, tx, C, fs, pr, line, site } = k;
+  const c = Math.cos(a.th || 0), s = Math.sin(a.th || 0), W = q => [q[0] * c - q[1] * s, q[0] * s + q[1] * c];
+  const maxN = Math.max(...a.blds.map(b => b.n)), minN = Math.min(...a.blds.map(b => b.n));
+  const tone = n => { const t = maxN === minN ? 1 : (n - minN) / (maxN - minN); return pr ? `hsl(214 14% ${Math.round(88 - t * 26)}%)` : `rgba(233,246,246,${(0.18 + t * 0.32).toFixed(2)})`; };
+  const green = pr ? '#e6efe1' : 'rgba(79,191,138,.12)';
+  let o = `<polygon points="${P(site)}" fill="${green}" stroke="none"/>`;
+  if (a.podium) o += a.podium.map(q => `<polygon points="${P(q)}" fill="${pr ? '#f4f1ea' : 'rgba(242,196,107,.14)'}" stroke="${C.bld}" stroke-width="1.2" ${line}/>`).join('') + (() => { const q = a.podium[0], cx = q.reduce((t, v) => t + v[0], 0) / 4, cy = Math.min(...q.map(v => v[1])); return tx(cx, cy + fs * 0.9, '1·2층 근린생활시설(상가)', `fill="${C.txt2}" font-size="${fs * 0.75}"`); })();
+  a.blds.forEach(b => {
+    o += `<polygon points="${P(b.poly)}" fill="${tone(b.n)}" stroke="${C.bld}" stroke-width="2.2" stroke-linejoin="miter" ${line}/>`;
+    o += b.cores.map(q => `<polygon points="${P(q)}" fill="${pr ? '#9aa3af' : 'rgba(255,255,255,.35)'}" stroke="${C.bld}" stroke-width=".6" ${line}/>`).join('');
+    o += b.lines.map(l => `<line x1="${l[0][0]}" y1="${Y(l[0][1])}" x2="${l[1][0]}" y2="${Y(l[1][1])}" stroke="${C.bld}" stroke-width=".5" ${line}/>`).join('');
+  });
+  // 인동거리: 동 북쪽 면에서 마주보는 동까지
+  a.blds.forEach(b => {
+    if (b.gapN == null) return;
+    const [u0, v0, u1, v1] = b.loc, u = u0 + (u1 - u0) * 0.22, A = W([u, v1]), B = W([u, v1 + b.gapN]), M = W([u, v1 + b.gapN / 2]);
+    o += `<line x1="${A[0]}" y1="${Y(A[1])}" x2="${B[0]}" y2="${Y(B[1])}" stroke="${C.txt2}" stroke-width=".7" stroke-dasharray="3 2" ${line}/>`;
+    o += tx(M[0] + fs * 1.3, M[1], `${b.gapN}m`, `fill="${C.txt2}" font-size="${fs * 0.7}" paint-order="stroke" stroke="${pr ? '#fff' : '#0f172a'}" stroke-width="${fs * 0.25}"`);
+  });
+  // 동 이름·층수 (동 크기에 맞춰)
+  a.blds.forEach(b => {
+    const [u0, v0, u1, v1] = b.loc, ctr = W([(u0 + u1) / 2, (v0 + v1) / 2]), kk = Math.min(1.1, (u1 - u0) / (fs * 3.4), (v1 - v0) / (fs * 2.2));
+    o += tx(ctr[0], ctr[1] + fs * 0.45 * kk, b.name, `fill="${C.txt}" font-size="${fs * 0.72 * kk}" paint-order="stroke" stroke="${pr ? '#fff' : '#0f172a'}" stroke-width="${fs * 0.22 * kk}"`);
+    o += tx(ctr[0], ctr[1] - fs * 0.55 * kk, `<tspan font-weight="700">${b.n}F</tspan>`, `fill="${C.bld}" font-size="${fs * kk}" paint-order="stroke" stroke="${pr ? '#fff' : '#0f172a'}" stroke-width="${fs * 0.22 * kk}"`);
+  });
+  // 주출입·지하주차장 램프
+  if (a.entry) {
+    const e = a.entry, tip = [e.p[0] + e.n[0] * fs * 0.4, e.p[1] + e.n[1] * fs * 0.4], tail = [e.p[0] - e.n[0] * fs * 2.6, e.p[1] - e.n[1] * fs * 2.6];
+    const L = fs * 0.7, px = -e.n[1], py = e.n[0];
+    o += `<line x1="${tail[0]}" y1="${Y(tail[1])}" x2="${tip[0]}" y2="${Y(tip[1])}" stroke="${C.txt}" stroke-width="1.6" ${line}/><polygon points="${P([[tip[0] + e.n[0] * L, tip[1] + e.n[1] * L], [tip[0] + px * L * 0.5, tip[1] + py * L * 0.5], [tip[0] - px * L * 0.5, tip[1] - py * L * 0.5]])}" fill="${C.txt}"/>`;
+    o += tx(tail[0] - e.n[0] * fs * 0.9, tail[1] - e.n[1] * fs * 0.9, `주출입 · 지하주차장${e.w ? ` (도로 약 ${e.w}m)` : ''}`, `fill="${C.txt}" font-size="${fs * 0.7}" paint-order="stroke" stroke="${pr ? '#fff' : '#0f172a'}" stroke-width="${fs * 0.25}"`);
+  }
+  return o;
+}
 // 배치도: 대지경계 안 건물 외곽선 중심. theme 'print' 는 흰 바탕 인쇄용
 function planSvg(p, a, label, theme) {
   const pr = theme === 'print' || (theme !== 'dark' && !(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches));
@@ -260,7 +375,7 @@ function planSvg(p, a, label, theme) {
   ${nb.map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.nb}" stroke-width=".8" ${line}/>`).join('')}</g>
   ${rp && p.roadAt ? Object.entries(p.roadAt).filter(([k, v]) => v && +p['road' + k] > 0).map(([k, v]) => { const X0 = v[0] - p.fit.x, Y0 = v[1] - p.fit.y; return tx(X0, Y0, `${+p['road' + k]}m 도로`, `fill="${C.txt2}"${/E|W/.test(k) ? ` transform="rotate(-90 ${X0} ${Y(Y0)})"` : ''}`); }).join('') : rd.map(r => tx((r.rect[0] + r.rect[2]) / 2, (r.rect[1] + r.rect[3]) / 2, h(r.label), `fill="${C.txt2}"`)).join('')}
   <polygon points="${P(site)}" fill="none" stroke="${C.site}" stroke-width="1.6" stroke-dasharray="10 3 2 3" ${line}/>
-  ${p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
+  ${!a.apt && p.fit && D.sitegeo && (p.lotPolys || []).length > 1 ? D.sitegeo.shift(p, p.lotPolys).map(n => `<polygon points="${P(n)}" fill="none" stroke="${C.setb}" stroke-width=".8" stroke-dasharray="2 3" ${line}/>`).join('') : ''}
   ${(() => {
     // 기존 건축물(브이월드 건물 외곽): 주변은 옅게, 대지 안은 기존 건물선
     const bl = p.fit && D.sitegeo && p.bldPolys ? p.bldPolys.map(b => Object.assign({}, b, { pts: D.sitegeo.shift(p, [b.pts])[0] })) : [];
@@ -311,13 +426,11 @@ function planSvg(p, a, label, theme) {
     }
     return out + ex.map(b => `<polygon points="${P(b.pts)}" fill="none" stroke="${C.top}" stroke-width="1" stroke-dasharray="3 3" ${line}/>`).join('');
   })()}
-  ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
+  ${a.apt ? aptPlan(a, { P, Y, tx, C, fs, pr, line, site }) : `${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
   ${fp.map(r => R(r, `fill="${C.fill}" stroke="${C.fill}" stroke-width=".5" ${line}`)).join('')}
-  ${a.blds ? '' : segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
-  ${segs(fp, `stroke="${C.bld}" stroke-width="${a.podium ? 1.4 : 2.6}" stroke-linecap="square"`)}
-  ${a.blds ? a.blds.map(b => { const bw = b.r[2] - b.r[0], bd = b.r[3] - b.r[1], k = Math.min(1, bw / (fs * 3.2), bd / (fs * 2.4)), x = (b.r[0] + b.r[2]) / 2, y = (b.r[1] + b.r[3]) / 2; return (a.podium ? R(b.r, `fill="${pr ? '#e3e6ea' : 'rgba(255,255,255,.12)'}" stroke="${C.bld}" stroke-width="2.6" ${line}`) : '') + tx(x, y + fs * 0.5 * k, `<tspan font-weight="700">${b.n}F</tspan>`, `fill="${C.bld}" font-size="${fs * k}"`) + tx(x, y - fs * 0.55 * k, b.name, `fill="${C.txt}" font-size="${fs * 0.75 * k}"`); }).join('') : ''}
-  ${a.blds && a.gaps ? (() => { const gp = a.gaps.slice().sort((u, v) => (u.d - u.need) - (v.d - v.need))[0]; if (!gp) return ''; const A = a.blds.find(b => b.name === gp.a), B = a.blds.find(b => b.name === gp.b); const gx = (Math.max(A.r[0], B.r[0]) + Math.min(A.r[2], B.r[2])) / 2; return `<line x1="${gx}" y1="${Y(A.r[1])}" x2="${gx}" y2="${Y(B.r[3])}" stroke="${C.txt2}" stroke-width=".8" stroke-dasharray="3 2" ${line}/>` + tx(gx + fs * 1.6, (A.r[1] + B.r[3]) / 2, gp.d + 'm', `fill="${C.txt2}" font-size="${fs * 0.75}"`); })() : ''}
-  ${fp.length && !a.blds ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}
+  ${segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
+  ${segs(fp, `stroke="${C.bld}" stroke-width="2.6" stroke-linecap="square"`)}
+  ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}`}
   ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
   <g transform="translate(${x1 - fs * 1.6} ${y0 + fs * 1.4})"><path d="M0 ${-fs} L${fs * 0.45} ${fs * 0.5} L0 ${fs * 0.2} L${-fs * 0.45} ${fs * 0.5} Z" fill="${C.txt}"/><text y="${fs * 1.6}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle">N</text></g>
   <g transform="translate(${x0 + fs} ${y1 - fs * 1.2})"><line x1="0" y1="0" x2="${bar}" y2="0" stroke="${C.txt}" stroke-width="1.5" ${line}/><line x1="0" y1="${-fs * .3}" x2="0" y2="${fs * .3}" stroke="${C.txt}" ${line}/><line x1="${bar}" y1="${-fs * .3}" x2="${bar}" y2="${fs * .3}" stroke="${C.txt}" ${line}/><text x="${bar + fs * .4}" y="0" font-size="${fs * .75}" fill="${C.txt}" dominant-baseline="middle">${bar}m</text></g></svg>`;
@@ -372,7 +485,7 @@ function sunSvg(p, a) {
   ${T(x0 + fs * .4, gy + fs * 1.9, '남', 'fill="#a9abc6"')}${T(x1 - fs * .3, gy + fs * 1.9, '북', 'fill="#a9abc6" text-anchor="end"')}
   ${T(x0 + fs * .4, gy + fs * 3.4, note, `fill="${ok ? '#85ced1' : '#f2c46b'}"`)}</svg>`;
 }
-function massSvg(alts) {
+function massSvg(alts, p) {
   // 등각투상
   const c = Math.cos(Math.PI / 6), s2 = .5;
   const iso = (x, y, z) => [(x - y) * c, -(x + y) * s2 - z];
@@ -382,7 +495,18 @@ function massSvg(alts) {
   alts.forEach((a, i) => {
     const ox = i * gap * .75, oy = -i * gap * .75;
     const P = (x, y, z) => iso(x + ox, y + oy, z);
-    poly([P(0, 0, 0), P(S.w, 0, 0), P(S.w, S.d, 0), P(0, S.d, 0)], .07);
+    if (!a.apt) poly([P(0, 0, 0), P(S.w, 0, 0), P(S.w, S.d, 0), P(0, S.d, 0)], .07);
+    if (a.apt) {
+      // 대지 형상 + 동마다 한 덩어리 (먼 것부터)
+      poly(D.sitePolygon(p, S).map(q => P(q[0], q[1], 0)), .1);
+      const zp = a.podium && a.floors[1] ? a.floors[1].z1 : 0;
+      const ms = (a.podium || []).map(q => [q, 0, zp]).concat(a.blds.map(b => [b.poly, zp, b.H]));
+      ms.sort((m, n) => n[0].reduce((t, q) => t + q[0] + q[1], 0) - m[0].reduce((t, q) => t + q[0] + q[1], 0)).forEach(([Q, z0, z1]) => {
+        const n = Q.length, ccw = Q.reduce((t, q, k) => t + q[0] * Q[(k + 1) % n][1] - Q[(k + 1) % n][0] * q[1], 0) > 0;
+        Q.forEach((q, k) => { const r = Q[(k + 1) % n], nx = ccw ? r[1] - q[1] : q[1] - r[1], ny = ccw ? q[0] - r[0] : r[0] - q[0]; if (nx + ny < 0) poly([P(q[0], q[1], z0), P(r[0], r[1], z0), P(r[0], r[1], z1), P(q[0], q[1], z1)], Math.abs(nx) > Math.abs(ny) ? .22 : .35); });
+        poly(Q.map(q => P(q[0], q[1], z1)), .55);
+      });
+    } else
     a.floors.forEach(f => [...f.rects].sort((m, n) => (n[0] + n[1]) - (m[0] + m[1])).forEach(r => {
       const [x0, y0, x1, y1] = r;
       poly([P(x0, y0, f.z0), P(x1, y0, f.z0), P(x1, y0, f.z1), P(x0, y0, f.z1)], .35);
@@ -527,9 +651,10 @@ const S = {
   plan: (p, c) => `<div class="grid g3">${c.alts.map((a, i) => `<button class="card alt ${i === (p.alt || 0) ? 'on' : ''}" data-alt="${i}" aria-pressed="${i === (p.alt || 0)}"><div class="ttl"><h3>${a.name}</h3><span class="chip">건폐 ${a.bcr}%</span></div><div class="fig">${planSvg(p, a)}</div><p style="color:var(--sub);font-size:13.5px;margin:10px 0 0">${a.desc}</p></button>`).join('')}</div>
    <p class="sample" style="margin:12px 0">카드를 누르면 그 안이 법규·규모·사업비·보고서에 반영됩니다. 주차 대수는 개략 배치라 동선 검토가 필요합니다.</p>
    <div class="card">${altCompare(c)}</div>
+   ${c.alt && c.alt.apt ? aptDetail(p, c.alt) : ''}
    <div class="row" style="margin-top:14px"><button class="btn" data-x="dxf">지스타캐드 배치도 (DXF)</button><button class="btn g" data-x="xlsx">비교표 엑셀</button></div>`,
   sketch: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>SITE 모델링</h3></div>${[['대지·도로', '대지 경계와 접도 도로를 면으로 생성', 'ok', '포함'], ['지적 경계', p.polygon ? '브이월드 지적 형상 반영' : '브이월드 조회 전에는 사각형 대지', p.polygon ? 'ok' : 'chk', p.polygon ? '포함' : '조회 필요'], ['지형(고저차)', '아래 주변 대지 모델에서 등고선 간격·계단식/면 선택', 'ok', '자동'], ['주변 건물', '아래 주변 대지 모델 (지상층수 × 3.3m)', 'ok', '자동']].map(r => `<div class="pj" style="cursor:default"><b>${r[0]}</b><span class="chip ${r[2]}">${r[3]}</span><small>${r[1]}</small></div>`).join('')}</div>
-   <div class="card"><div class="ttl"><h3>Mass 대안</h3><span class="chip">일조사선 · 배치 · 규모 반영</span></div><div class="fig" style="min-height:260px">${massSvg(c.alts)}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="rb">SITE + Mass 3안 (.skp)</button></div></div></div>${D.site3d ? D.site3d.card(p) : ''}`,
+   <div class="card"><div class="ttl"><h3>Mass 대안</h3><span class="chip">일조사선 · 배치 · 규모 반영</span></div><div class="fig" style="min-height:260px">${massSvg(c.alts, p)}</div><div class="row" style="margin-top:14px"><button class="btn" data-x="rb">SITE + Mass 3안 (.skp)</button></div></div></div>${D.site3d ? D.site3d.card(p) : ''}`,
   check: (p, c) => `<div class="card" id="kbbox" style="margin-bottom:14px"><h3 style="font-size:17px">한국건축규정 체크리스트 불러오는 중…</h3></div><div class="card"><div class="ttl"><h3>법규검토서 (회사 양식)</h3><div class="row"><button class="btn" data-x="rvx">엑셀</button><button class="btn g" data-x="rvh">한글(.hwpx)</button></div></div><p style="color:var(--sub);margin:-4px 0 12px;font-size:13.5px">적용사항은 계획에 맞춰 자동으로 채워집니다. 칸을 고치면 고친 내용이 출력됩니다. 조항·기준은 접수 전에 현행 법령과 대조해 주세요.</p>
    ${D.company.review(p, c.alt).map(([title, items]) => `<h4 style="margin:18px 0 6px">${title}</h4><table class="stack rv"><thead><tr>${D.company.HEAD.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${items.map(it => `<tr><td data-l="항목"><b>${h(it.item)}</b></td><td data-l="법규">${h(it.law)}</td><td data-l="내용">${h(it.text)}</td><td data-l="적용"><textarea class="fi" rows="2" data-rv="${it.key}" aria-label="${h(it.item)} 적용사항" placeholder="${h(it.auto)}">${h(it.value)}</textarea></td></tr>`).join('')}</tbody></table>`).join('')}</div>`,
   cost: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>전체 사업비</h3><span class="chip chk">토지비 제외 · 단가는 설정에서</span></div>${costTable(c)}</div>
@@ -587,6 +712,7 @@ function reportPages(p, c) {
     ['검토 요약', `<div class="pgrid"><div><table class="pt"><tr><th>소재지</th><td>${h(p.addr)}</td></tr><tr><th>대지면적</th><td>${num(p.area, 1)}㎡ (${num(p.area / D.PY, 1)}평) · ${h(p.jimok)}</td></tr><tr><th>용도지역</th><td>${h(p.zone)}${p.district ? ' · ' + h(p.district) : ''}</td></tr><tr><th>접도</th><td>${[['남', p.roadS], ['북', p.roadN], ['동', p.roadE], ['서', p.roadW]].filter(r => +r[1]).map(r => `${r[0]}측 ${r[1]}m`).join(', ') || '없음'}</td></tr><tr><th>건축구분</th><td>${h((p.kinds || ['신축']).join('·'))}</td></tr></table>
       <h4 class="ph4">검토 결론</h4><ol class="pfind">${reportFindings(p, c).map(x => `<li>${x}</li>`).join('')}</ol></div>
       <div class="pfig">${planSvg(p, a, '대지', 'print')}<p class="pcap">${exOnlyP(p) ? `기존 건축물 배치 — 굵은 선: 기존 건물${(p.bldPolys || []).some(b => b.tr) ? '(세움터 건축물현황도)' : '(국토부 건물도형)'}, 빗금: 대지 안 공지, 숫자: 벽~경계 거리, 일점쇄선: 대지경계(지적)` : `${h(a.name)} 배치 — 굵은 선: 건물 외곽, 점선: 최상층, 일점쇄선: 대지경계`}</p></div></div>`],
+    ...(c.alt && c.alt.apt ? aptReport(p, c.alt) : []),
     ['배치 대안 비교', `<div class="p3">${c.alts.map(x => `<div><b class="pal">${h(x.name)}</b><div class="pfig sm">${planSvg(p, x, x.name, 'print')}</div><p class="pcap">${h(x.desc)}</p></div>`).join('')}</div>
       <table class="pt mt">${['대안', '층수', '건축면적', '연면적', '건폐율', '용적률', '주차(가능/법정)', '개략공사비'].map(x => `<th>${x}</th>`).join('')}${c.alts.map(x => `<tr${x.i === a.i ? ' class="sel"' : ''}><td><b>${h(x.name)}</b></td><td>${x.floors.length}층</td><td>${num(x.ba, 1)}㎡</td><td>${num(x.gfa, 1)}㎡</td><td>${x.bcr}%</td><td>${x.far}%</td><td>${x.parking.cap} / ${x.parking.need}대</td><td>${num(D.costs(p, x, db.settings).items[0][2])}만원</td></tr>`).join('')}</table>`],
     D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p) ? ['기존 건축물 층별 현황 · 용도', p.bld ? `<div class="pgrid"><div>${D.bldreg.floorsTable(p, D, true)}</div><div class="pfig">${planSvg(p, a, '기존', 'print')}<p class="pcap">기존 건물선(세움터 현황도 또는 국토부 건물도형)을 지적 경계에 겹친 현황</p></div></div>` : '<p>건축물대장을 불러오지 않았습니다.</p>'] :
