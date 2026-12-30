@@ -74,7 +74,7 @@ function page(p, c, D) {
   // 2. 층별 변경 전·후
   const sum = key => { const m = {}; R.forEach(r => { const u = key === 'to' ? (r.to || r.from) : r.from, n = u ? u.cat : r.f.use; m[n] = (m[n] || 0) + r.f.area; }); return m; };
   const s0 = sum('from'), s1 = sum('to'), cats = [...new Set(Object.keys(s0).concat(Object.keys(s1)))];
-  html += `<div class="card" style="margin-top:14px"><div class="ttl"><h3>층별 용도·면적 — 변경 전 → 변경 후</h3><span class="chip">건축물대장 ${h(b.date)}</span></div>
+  html += `<div class="card" style="margin-top:14px"><div class="ttl"><h3>층별 용도·면적 — 변경 전 → 변경 후</h3>${g.DLS.rst ? g.DLS.rst('chg', '층별 변경 용도') : ''}<span class="chip">건축물대장 ${h(b.date)}</span></div>
     <div class="scroll"><table class="stack"><thead><tr><th>층</th><th>면적(㎡)</th><th>변경 전 (대장)</th><th>변경 후</th><th>절차</th><th>용도지역 건축제한</th></tr></thead><tbody>
     ${R.map(r => `<tr><td data-l="층">${h(r.f.name)}</td><td data-l="면적">${num(r.f.area, 2)}</td><td data-l="변경 전"${r.from ? ` data-tip="${h(D.uses.defOf(r.from))}"` : ''}>${h(r.f.use)}${r.f.etc ? `<br><small style="color:var(--sub)">${h(r.f.etc)}</small>` : ''}</td>
       <td data-l="변경 후">${D.uses.select(`data-bz="${r.i}"`, (p.chg || {})[r.i] || '', '변경 없음')}</td>
@@ -104,7 +104,7 @@ function page(p, c, D) {
     <table class="kbt"><tbody>${laws.map(l => `<tr><td style="white-space:nowrap"><a href="${link(l)}" target="_blank" rel="noopener" style="color:inherit">${h(l.law)}</a></td><td style="white-space:nowrap">${h(l.art)}</td><td>${h(l.what)}</td></tr>`).join('')}</tbody></table></div>`;
   // 5. 사전 확인
   const ck = p.exChk || {};
-  html += `<div class="card" style="margin-top:14px"><div class="ttl"><h3>현장·서류 사전 확인</h3><span class="chip">${CHECKS.filter(x => ck[x[0]]).length}/${CHECKS.length}</span></div>
+  html += `<div class="card" style="margin-top:14px"><div class="ttl"><h3>현장·서류 사전 확인</h3>${g.DLS.rst ? g.DLS.rst('exChk', '사전 확인 체크') : ''}<span class="chip">${CHECKS.filter(x => ck[x[0]]).length}/${CHECKS.length}</span></div>
     <p class="sample" style="margin:0 0 8px">용도변경이 구청에서 막히는 사례는 대부분 위반건축물, 주차, 정화조, 소방, 편의시설에서 나옵니다. 확인한 항목을 눌러 표시하세요.</p>
     ${CHECKS.map(([id, a, why]) => `<button class="chip${ck[id] ? ' on' : ''}" data-exck="${id}" style="display:flex;width:100%;text-align:left;margin:0 0 6px;padding:8px 10px;gap:8px;align-items:flex-start"><span>${ck[id] ? '✓' : '○'}</span><span><b>${h(a)}</b><br><small>${h(why)}</small></span></button>`).join('')}
     <p class="sample" style="margin:6px 0 0">건축물: 사용승인 ${h(t.apr || '-')} · 구조 ${h(t.str || '-')} · 내진설계 ${h(t.quake || '미상')} · 승강기 ${t.elv || 0}대</p></div>`;

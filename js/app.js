@@ -50,7 +50,42 @@ function load() {
 }
 function saveRaw() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('저장 실패: 브라우저 저장공간을 확인해 주세요'); } }
 function save() {
+  snap(); saveRaw(); if (window.DLS && window.DLS.sync) window.DLS.sync.touched();
+}
+// 되돌리기·다시: 프로젝트마다 최근 50번의 바뀐 상태를 기억 (방문 기록·시각은 제외)
+const UNDO = { id: '', last: '', back: [], fwd: [] };
+const pj = p => JSON.stringify(p, (k, v) => (k === 'visited' || k === 'updated' || k === '_m' ? undefined : v));
+function snap() {
+  const p = current(); if (!p) return;
+  const j = pj(p);
+  if (UNDO.id !== p.id) { Object.assign(UNDO, { id: p.id, last: j, back: [], fwd: [] }); return; }
+  if (j === UNDO.last) return;
+  UNDO.back.push(UNDO.last); if (UNDO.back.length > 50) UNDO.back.shift();
+  UNDO.fwd = []; UNDO.last = j;
+}
+function undo(dir) {
+  const p = current(); if (!p || UNDO.id !== p.id) return false;
+  const from = dir > 0 ? UNDO.fwd : UNDO.back, to = dir > 0 ? UNDO.back : UNDO.fwd;
+  if (!from.length) return false;
+  to.push(UNDO.last); UNDO.last = from.pop();
+  const o = Object.assign(JSON.parse(UNDO.last), { visited: p.visited, updated: new Date().toISOString() });
+  db.projects[db.projects.indexOf(p)] = o;
   saveRaw(); if (window.DLS && window.DLS.sync) window.DLS.sync.touched();
+  route(); toast(dir > 0 ? '다시 적용했습니다' : '되돌렸습니다');
+  return true;
+}
+// 항목 초기화: data-reset="경로,경로" — 새 프로젝트 기본값이 있으면 그 값으로, 없으면 지워서 자동값으로
+function resetPaths(p, paths) {
+  const base = D.newProject({});
+  paths.split(',').map(x => x.trim()).filter(Boolean).forEach(path => {
+    const ks = path.split('.'); let o = p;
+    for (let i = 0; i < ks.length - 1; i++) { o = o && o[ks[i]]; }
+    if (!o || typeof o !== 'object') return;
+    const k = ks[ks.length - 1];
+    if (ks.length === 1 && k in base && !['id', 'name', 'addr', 'created'].includes(k)) o[k] = JSON.parse(JSON.stringify(base[k]));
+    else if (Array.isArray(o)) o.splice(+k, 1);
+    else delete o[k];
+  });
 }
 const byId = id => db.projects.find(p => p.id === id);
 const current = () => byId(db.current) || db.projects[0];
@@ -88,6 +123,7 @@ function jsonp(url) {
   });
 }
 D.vw = { jsonp, key: vwKey, domain: vwDomain };
+D.rst = (paths, what) => `<button class="chip rst" data-reset="${h(paths)}" data-what="${h(what || '항목')}" title="${h(what || '항목')} 기본값으로">초기화</button>`;
 async function lookup(p) {
   const key = vwKey(), domain = vwDomain();
   if (!key) { toast('설정에서 브이월드 인증키를 먼저 넣어주세요'); return; }
@@ -277,9 +313,11 @@ function planSvg(p, a, label, theme) {
   })()}
   ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : `${a.parking.stalls.map(r => R(r, `fill="none" stroke="${C.park}" stroke-width=".8" ${line}`)).join('')}
   ${fp.map(r => R(r, `fill="${C.fill}" stroke="${C.fill}" stroke-width=".5" ${line}`)).join('')}
-  ${segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
-  ${segs(fp, `stroke="${C.bld}" stroke-width="2.6" stroke-linecap="square"`)}
-  ${fp.length ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}
+  ${a.blds ? '' : segs(top, `stroke="${C.top}" stroke-width="1" stroke-dasharray="4 3"`)}
+  ${segs(fp, `stroke="${C.bld}" stroke-width="${a.podium ? 1.4 : 2.6}" stroke-linecap="square"`)}
+  ${a.blds ? a.blds.map(b => { const bw = b.r[2] - b.r[0], bd = b.r[3] - b.r[1], k = Math.min(1, bw / (fs * 3.2), bd / (fs * 2.4)), x = (b.r[0] + b.r[2]) / 2, y = (b.r[1] + b.r[3]) / 2; return (a.podium ? R(b.r, `fill="${pr ? '#e3e6ea' : 'rgba(255,255,255,.12)'}" stroke="${C.bld}" stroke-width="2.6" ${line}`) : '') + tx(x, y + fs * 0.5 * k, `<tspan font-weight="700">${b.n}F</tspan>`, `fill="${C.bld}" font-size="${fs * k}"`) + tx(x, y - fs * 0.55 * k, b.name, `fill="${C.txt}" font-size="${fs * 0.75 * k}"`); }).join('') : ''}
+  ${a.blds && a.gaps ? (() => { const gp = a.gaps.slice().sort((u, v) => (u.d - u.need) - (v.d - v.need))[0]; if (!gp) return ''; const A = a.blds.find(b => b.name === gp.a), B = a.blds.find(b => b.name === gp.b); const gx = (Math.max(A.r[0], B.r[0]) + Math.min(A.r[2], B.r[2])) / 2; return `<line x1="${gx}" y1="${Y(A.r[1])}" x2="${gx}" y2="${Y(B.r[3])}" stroke="${C.txt2}" stroke-width=".8" stroke-dasharray="3 2" ${line}/>` + tx(gx + fs * 1.6, (A.r[1] + B.r[3]) / 2, gp.d + 'm', `fill="${C.txt2}" font-size="${fs * 0.75}"`); })() : ''}
+  ${fp.length && !a.blds ? tx(cx, cy + fs * 0.7, `<tspan font-weight="700">${a.floors.length}F</tspan>`, `fill="${C.bld}"`) + tx(cx, cy - fs * 0.7, `${a.ba}㎡`, `fill="${C.txt}" font-size="${fs * 0.85}"`) : ''}`}
   ${exOnlyP(p) || (D.bldreg && D.bldreg.existing(p) && p.bldPolys && p.bldPolys.some(b => b.on)) ? '' : a.parking.stalls.length ? tx(a.parking.stalls[0][0] + (a.parking.stalls[0][2] - a.parking.stalls[0][0]) / 2, a.parking.stalls[0][1] - fs * 0.8, `P ${a.parking.stalls.length}대`, `fill="${C.txt2}" font-size="${fs * 0.8}"`) : ''}
   <g transform="translate(${x1 - fs * 1.6} ${y0 + fs * 1.4})"><path d="M0 ${-fs} L${fs * 0.45} ${fs * 0.5} L0 ${fs * 0.2} L${-fs * 0.45} ${fs * 0.5} Z" fill="${C.txt}"/><text y="${fs * 1.6}" font-size="${fs * 0.8}" fill="${C.txt}" text-anchor="middle">N</text></g>
   <g transform="translate(${x0 + fs} ${y1 - fs * 1.2})"><line x1="0" y1="0" x2="${bar}" y2="0" stroke="${C.txt}" stroke-width="1.5" ${line}/><line x1="0" y1="${-fs * .3}" x2="0" y2="${fs * .3}" stroke="${C.txt}" ${line}/><line x1="${bar}" y1="${-fs * .3}" x2="${bar}" y2="${fs * .3}" stroke="${C.txt}" ${line}/><text x="${bar + fs * .4}" y="0" font-size="${fs * .75}" fill="${C.txt}" dominant-baseline="middle">${bar}m</text></g></svg>`;
@@ -389,7 +427,7 @@ const bdCard = (p, c) => {
 const PLAN_FIELDS = [['bcr', '건폐율 상한(%)'], ['far', '용적률 상한(%)'], ['height', '최고높이(m)'], ['floors', '최고층수'], ['front', '건축한계선·후퇴(m)'], ['side', '인접대지 이격(m)'], ['allow', '허용·권장 용도'], ['ban', '불허 용도'], ['memo', '주차·색채·형태 등 기타 지침'], ['source', '근거 (고시번호·결정도서명·열람일)']];
 const planCard = p => {
   const pl = p.plan || {};
-  return `<div class="card" style="margin-top:14px"><div class="ttl"><h3>지구단위계획 · 도시계획 지침</h3><div class="row"><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음에서 결정도서 열람</a></div></div>
+  return `<div class="card" style="margin-top:14px"><div class="ttl"><h3>지구단위계획 · 도시계획 지침</h3><div class="row"><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음에서 결정도서 열람</a>${D.rst('plan,district', '지구단위계획 값')}</div></div>
   <p class="sample" style="margin:0 0 6px">지침은 구역마다 다른 PDF 고시 문서라 자동 판독하지 않습니다. 확인한 값을 넣으면 규모검토·법규표·보고서에 반영됩니다.</p>
   ${inp(p, 'district', '구역명 (지구단위계획구역 등)')}<div class="two">${PLAN_FIELDS.map(([k, l]) => `<label class="f">${l}<input class="fi" data-pl="${k}" value="${h(pl[k])}"></label>`).join('')}</div></div>`;
 };
@@ -478,9 +516,9 @@ const S = {
   law: (p, c) => `${coverage(p, c)}${planCard(p)}
    <div class="card" style="margin-top:14px"><div class="ttl"><h3>법규검토표 (${c.alt.name})</h3><div class="row">${counts(c)}</div></div><p class="sample" style="margin:0 0 8px">건폐율·용적률: ${D.ZONE_SRC}. 해석이 필요한 항목은 확인 필요로 남깁니다. 최종 판단은 건축사 검토.</p>${lawTable(c)}</div>
    <div class="card" style="margin-top:14px" id="zonebox"><h3 style="font-size:17px">${h(p.zone)} 허용 건축물 원문 불러오는 중…</h3></div>`,
-  scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}<label class="f">층수<select class="fi" data-p="floorsAuto"><option value="true" ${p.floorsAuto !== false ? 'selected' : ''}>자동 (용적률 최대)</option><option value="false" ${p.floorsAuto === false ? 'selected' : ''}>직접 지정</option></select></label>${p.floorsAuto === false ? inp(p, 'maxFloors', '최대 층수', 'number') : ''}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
+  scale: (p, c) => `<div class="card" style="margin-bottom:14px"><div class="ttl"><h3>규모 조건</h3>${D.rst('use1,use2,useTop,floorsAuto,maxFloors,floorH,front,side,units,unitArea,floorUse', '규모 조건')}</div><div class="grid g4">${sel(p, 'use1', '1층 용도', Object.keys(D.USES))}${sel(p, 'use2', '기준층 용도', Object.keys(D.USES))}${sel(p, 'useTop', '최상층 용도', Object.keys(D.USES))}<label class="f">층수<select class="fi" data-p="floorsAuto"><option value="true" ${p.floorsAuto !== false ? 'selected' : ''}>자동 (용적률 최대)</option><option value="false" ${p.floorsAuto === false ? 'selected' : ''}>직접 지정</option></select></label>${p.floorsAuto === false ? inp(p, 'maxFloors', '최대 층수', 'number') : ''}${inp(p, 'floorH', '층고(m)', 'number')}${inp(p, 'front', '건축선 후퇴(m)', 'number')}${inp(p, 'side', '인접대지 이격(m)', 'number')}${inp(p, 'units', '다가구 세대수', 'number')}${inp(p, 'unitArea', '세대당 전용(㎡)', 'number')}</div></div>
    ${scaleKpis(p, c)}<div class="card"><div class="ttl"><h3>층별 면적 · ${c.alt.name}</h3><span class="chip">연면적 ${num(c.alt.gfa, 1)}㎡ · 지상 ${c.alt.floors.length}층</span></div>${c.alt.floors.length ? floorTable(c) : '<p>이 조건으로는 층이 나오지 않습니다. 대지 크기와 이격거리를 확인해 주세요.</p>'}</div>`,
-  sun: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>정북방향 일조사선 단면</h3>${D.sunApplies(p.zone) ? chip('ok', '사선 반영') : chip('', '적용 제외')}</div><div class="fig" style="min-height:320px">${sunSvg(p, c.alt)}</div></div>
+  sun: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>정북방향 일조사선 단면</h3><div class="row">${D.sunApplies(p.zone) ? chip('ok', '사선 반영') : chip('', '적용 제외')}${D.rst('sunRule,sunSkip', '일조 기준')}</div></div><div class="fig" style="min-height:320px">${sunSvg(p, c.alt)}</div></div>
    <div class="card"><h3 style="font-size:17px;margin-bottom:10px">스케치업으로 보내기</h3><p style="color:var(--sub);margin:0 0 14px">대지·사선 범위·선택안 볼륨을 스케치업 파일로 받습니다. 스케치업에 DLS 확장이 설치돼 있으면 내려받는 즉시 .skp로 바뀝니다.</p>
    <div class="row"><button class="btn" data-x="rbsun">스케치업 파일 (.skp)</button><button class="btn g" data-act="print">단면 포함 PDF</button></div>
    <div style="margin-top:16px"><label class="f">일조 기준<select class="fi" data-p="sunRule"><option value="busan" ${p.sunRule !== 'relaxed' ? 'selected' : ''}>부산 건축조례 현행 (10m 초과 1/2)</option><option value="relaxed" ${p.sunRule === 'relaxed' ? 'selected' : ''}>법 개정 완화 (10~17m 5m) — 조례 개정 확인 후</option></select></label>
@@ -745,7 +783,7 @@ function route() {
     save(); nav('proj');
     V.innerHTML = `<div class="h ${st === 'report' ? 'noprint' : ''}"><div><h1>${h(p.name)}</h1></div><div class="row noprint"><a class="btn g" href="#out">출력</a></div></div>
     ${(() => { const G = groupsOf(p), gi = G.findIndex(([, ks]) => ks.includes(st)); return `<nav class="steps">${G.map(([gl, ks], i) => `<a href="#p-${p.id}-${ks[0]}" class="${i === gi ? 'on' : ks.every(k => p.visited.includes(k)) ? 'done' : ''}"><span class="n">${i + 1}</span>${gl}</a>`).join('')}</nav>${G[gi] && G[gi][1].length > 1 ? `<nav class="subtabs noprint">${G[gi][1].map(k => `<a href="#p-${p.id}-${k}" class="${k === st ? 'on' : ''}">${LABEL[k]}</a>`).join('')}</nav>` : ''}`; })()}
-    <div class="pagehead noprint"><h2>${LABEL[st]}</h2><span class="sample">${h(p.name)} · ${h(p.addr || '')} · ${h(p.zone || '')}${ptypeOf(p) !== 'gen' ? ' · ' + ({ apt: '공동주택·주상복합', dev: '개발사업', ex: '기존 건축물' }[ptypeOf(p)]) : ''}</span></div>
+    <div class="pagehead noprint"><h2>${LABEL[st]}</h2><span class="sample">${h(p.name)} · ${h(p.addr || '')} · ${h(p.zone || '')}${ptypeOf(p) !== 'gen' ? ' · ' + ({ apt: '공동주택·주상복합', dev: '개발사업', ex: '기존 건축물' }[ptypeOf(p)]) : ''}</span><span class="undo"><button class="chip" data-undo="-1" ${UNDO.id === p.id && UNDO.back.length ? '' : 'disabled'} title="Ctrl+Z">↶ 되돌리기</button><button class="chip" data-undo="1" ${UNDO.id === p.id && UNDO.fwd.length ? '' : 'disabled'} title="Ctrl+Y">↷ 다시</button></span></div>
     ${S[st](p, calc(p))}
     <div class="row noprint" style="justify-content:space-between;margin-top:16px">${k > 0 ? `<a class="btn g" href="#p-${p.id}-${SS[k - 1][0]}">← ${SS[k - 1][1]}</a>` : '<span></span>'}${k < SS.length - 1 ? `<a class="btn" href="#p-${p.id}-${SS[k + 1][0]}">${SS[k + 1][1]} →</a>` : ''}</div>`;
   } else {
@@ -758,6 +796,14 @@ function route() {
   kbRender().then(() => { if (kbScroll != null) { window.scrollTo(0, kbScroll); kbScroll = null; } });
 }
 let kbScroll = null;
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const tg = e.target, typing = tg && (/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable);
+  if (typing) return;   // 입력칸 안에서는 브라우저 기본 되돌리기
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { if (undo(-1)) e.preventDefault(); }
+  else if (k === 'y' || (k === 'z' && e.shiftKey)) { if (undo(1)) e.preventDefault(); }
+});
 
 document.addEventListener('click', e => {
   const t = s => e.target.closest(s);
@@ -774,6 +820,12 @@ document.addEventListener('click', e => {
   else if ((el = t('[data-delc]'))) {
     if (el.dataset.sure) { db.comps = db.comps.filter(x => x.id !== el.dataset.delc); save(); route(); }
     else { el.dataset.sure = 1; el.textContent = '정말 삭제'; setTimeout(() => { delete el.dataset.sure; el.textContent = '삭제'; }, 3000); }
+  }
+  else if ((el = t('[data-undo]'))) { undo(+el.dataset.undo); }
+  else if ((el = t('[data-reset]'))) {
+    const p = current(); if (!p) return;
+    resetPaths(p, el.dataset.reset); if (p.dv && D.devel) D.devel.dv(p); p.updated = new Date().toISOString(); save(); route();
+    toast((el.dataset.what || '항목') + '을(를) 기본값으로 되돌렸습니다 · 되돌리기(Ctrl+Z)로 취소');
   }
   else if ((el = t('[data-alt]'))) { const p = current(); p.alt = +el.dataset.alt; p.updated = new Date().toISOString(); save(); route(); }
   else if ((el = t('[data-del]'))) {

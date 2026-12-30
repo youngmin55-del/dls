@@ -154,7 +154,11 @@ function polyCells(p) {
     const bnd = top + (nE && nE.road ? (+p.roadN || 0) : 0);
     cols.push([r1(x), r1(best[0]), r1(x + cw), r1(best[1]), r1(bnd), nE && nE.road ? 1 : 0, r1(top)]);
   }
-  // 실제 배치처럼: 이웃 칸을 묶어 사각형 덩어리로 (경사 경계는 1.2m 이내 계단만 허용), 좁은 자투리(폭 2m·깊이 3m 미만)는 버림
+  // 실제 배치처럼: 건축 가능 칸에서 가장 큰 사각형부터 최대 3개 (작은 계단·줄무늬 없이). 배치 엔진이 없으면 예전 방식
+  if (g.DLS.layout && cols.length) {
+    const out2 = g.DLS.layout.maxRects(cols, { n: 3, minW: 3, minD: 3, frac: 0.2, res: 0.5 });
+    if (out2.length) { _pf.k = key; _pf.v = out2; return out2; }
+  }
   const T = 1.2, out = [];
   let band = null, members = [];
   const flush = () => { if (band && band[2] - band[0] >= 2 && band[3] - band[1] >= 3) out.push(band.map(r1)); band = null; members = []; };
@@ -188,11 +192,19 @@ function topUp(p, rs, maxBA, excl) {
   clipN(cells, Infinity, p, 2 * p.floorH + 0.3).forEach(c => {
     let parts = [c];
     [...rs, ...(excl || [])].forEach(R => { parts = parts.flatMap(q => minus(q, R)); });
-    parts.filter(q => rectArea(q) > 0.3).forEach(q => extra.push(q));
+    const mn = (+p.area || 0) > 1000 ? 6 : 3;
+    parts.filter(q => q[2] - q[0] >= mn && q[3] - q[1] >= mn).forEach(q => extra.push(q));   // 좁은 자투리는 버림 (큰 대지 6m, 작은 대지 3m)
   });
   return rs.concat(trimTo(extra, need));
 }
 
+// 정해 둔 모양을 실제 대지(이격 반영) 칸 안으로 자름 — 부정형 대지에서 경계 밖으로 나가지 않게
+function inCells(p, rs) {
+  const cells = polyCells(p); if (!cells || !cells.length) return rs;
+  const out = [];
+  rs.forEach(r => cells.forEach(c => { const q = [Math.max(r[0], c[0]), Math.max(r[1], c[1]), Math.min(r[2], c[2]), Math.min(r[3], c[3]), c[4], c[5], c[6]]; if (q[2] - q[0] >= 3 && q[3] - q[1] >= 3) out.push(q); }));
+  return out;
+}
 function footprint(p, e, maxBA, i) {
   const W = e.x1 - e.x0, D = e.y1 - e.y0;
   if (i === 0) {
@@ -209,13 +221,13 @@ function footprint(p, e, maxBA, i) {
     const b = Math.min(Dn * 0.6, Math.max(Math.min(4, Dn), area * 0.72 / W));
     const L = Math.max(0, Math.min(Dn - b, (area - W * b) / wing));
     const rsB = [[e.x0, yN - b, e.x1, yN], [e.x0, yN - b - L, e.x0 + wing, yN - b]].filter(r => rectArea(r) > 0.5);
-    return topUp(p, rsB, maxBA, [[e.x0 + wing, -1e3, e.x1, yN - b]]);   // 마당은 비워 둔다
+    return topUp(p, inCells(p, rsB), maxBA, [[e.x0 + wing, -1e3, e.x1, yN - b]]);   // 마당은 비워 둔다
   }
   const target = maxBA;
   const w = i === 0 ? W : Math.max(Math.min(W, 6), W * 0.88);
   const dep = Math.min(Dn, target / w);
   const x0 = e.x0 + (W - w) / 2;
-  return topUp(p, [[x0, yN - dep, x0 + w, yN]], maxBA);
+  return topUp(p, inCells(p, [[x0, yN - dep, x0 + w, yN]]), maxBA);
 }
 
 // 층수: '층수 자동'이면 용적률·사선·높이·층수 한도까지 올리고, B·C안은 주차를 맞출 수 있는 층까지만
@@ -294,12 +306,19 @@ function parking(p, alt, settings) {
   };
   if (alt.i === 1 && alt.foot.length > 1) addRow(alt.foot[1][2], e.s.w, 0, alt.foot[0][1]);
   else addRow(0, e.s.w, 0, front);
+  // 부정형 대지: 네 모서리가 모두 대지 안인 칸만
+  if (p.fit && p.polygon && p.polygon.length > 2 && g.DLS.sitegeo) {
+    const poly = g.DLS.sitegeo.shift(p, [p.polygon])[0], foot = alt.foot;
+    stalls = stalls.filter(r => [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].every(q => pipC(q[0] + (q[0] === r[0] ? 0.05 : -0.05), q[1] + (q[1] === r[1] ? 0.05 : -0.05), poly)) && !foot.some(f => r[0] < f[2] && r[2] > f[0] && r[1] < f[3] && r[3] > f[1]));
+  }
   cap = stalls.length;
   if (alt.pilotiArea) cap += Math.floor(alt.pilotiArea * 0.7 / 12.5);
   return { need, cap, stalls: stalls.slice(0, Math.max(need, 0)), byUse, house, accessible: need >= 10 ? Math.max(1, Math.round(need * 0.03)) : 0 };
 }
 
 function alts(p, settings) {
+  // 공동주택·주상복합: 동 배치 엔진 (판상형·타워형·남저북고/주상복합)
+  if (p.ptype === 'apt' && g.DLS.layout && g.DLS.devel) { const a = g.DLS.layout.aptAlts(p, settings); if (a) return a; }
   const q = Object.assign({}, p, { _s: settings });
   return [0, 1, 2].map(i => buildAlt(q, i));
 }
@@ -369,6 +388,12 @@ function lawRows(p, alt) {
   const narrow = [p.roadS, p.roadE, p.roadW, p.roadN].some(v => +v > 0 && +v < 4);
   add('건축법', '제46조', '건축선', narrow ? '4m 미만 도로: 중심에서 2m 후퇴, 대지면적 제외' : '도로 경계선', narrow ? 'chk' : 'ok');
   add('건축법·조례', '법 제61조①, 조례 제43조', '정북 일조', !sunApplies(p.zone) ? '전용·일반주거지역 아님 (적용 제외)' : p.sunSkip ? '정북 인접대지 예외 적용 — 근거 확인 (법 제61조① 단서, 시행령 제86조②)' : (p.sunRule === 'relaxed' ? '10m 이하 1.5m, 17m 이하 5m, 초과 1/2 — 부산시 조례 개정 여부 확인' : '10m 이하 1.5m, 초과 1/2 (부산 조례). 법 개정(2026.11.12) 완화는 조례 개정 확인') + ` · 최고 ${alt.height}m`, !sunApplies(p.zone) ? 'ok' : 'chk');
+  if (alt.apt) {
+    add('건축조례', '제39조의2 별표4', '대지 안의 공지 (아파트)', /상업/.test(p.zone) ? `상업지역 아파트: 인접대지경계선 기준 제외 · 건축선 ${alt.sb.front}m 반영 (조례 별표4 값 확인)` : `인접대지경계선 3m 이상 · 건축선 ${alt.sb.front}m 반영 (조례 별표4 값 확인)`, 'chk');
+    const LT = !/일반상업|중심상업/.test(p.zone), tight = (alt.gaps || []).reduce((m, x) => (!m || x.d - x.need < m.d - m.need ? x : m), null);
+    add('건축법시행령·조례', '영 제86조③2, 조례 제43조③', '인동거리', LT ? (tight ? `가장 가까운 줄 ${tight.a}–${tight.b} ${tight.d}m (필요 ${tight.need}m) · 측벽 간은 창 없는 벽 가정(라목 8m)` : '한 줄 배치 — 남북 인동 해당 없음, 측벽 간 8m(창 없는 벽 가정)') : '일반·중심상업지역 공동주택 — 적용 제외 (법 제61조② 괄호)', !LT || !tight || tight.d >= tight.need - 0.05 ? 'chk' : 'no');
+    add('건축법시행령', '영 제86조③1', '채광 방향 높이', LT ? `각 부분 높이 ≤ 창면에서 인접대지경계선(도로는 중심선)까지 × ${/근린상업|준주거/.test(p.zone) ? 4 : 2}배 — 동마다 반영` : '일반·중심상업지역 공동주택 — 적용 제외', 'chk');
+  } else
   add('건축조례', '제39조의2 별표4', '대지 안의 공지', /전용주거/.test(p.zone) ? '전용주거지역: 인접대지경계선 1m 이상' : '근린생활·업무·단독·다가구는 별표4 대상 아님 (민법 제242조 0.5m)' + (uses.includes('숙박시설') && alt.gfa >= 1000 ? ' / 숙박(일반숙박 제외) 1,000㎡ 이상은 건축선 3m·인접 1.5m' : ''), uses.includes('숙박시설') ? 'chk' : 'ok');
   if (pnum(p, 'front') || pnum(p, 'side')) add('지구단위계획', '지침', '건축한계선', `건축선 ${pnum(p, 'front')}m, 인접대지 ${pnum(p, 'side')}m 반영`, 'chk');
   const lc = landscapeCase(p, alt), lr = lc.rate;
@@ -376,6 +401,7 @@ function lawRows(p, alt) {
   const pk = alt.parking;
   const pc = alt.parkChg;
   if (pc) add('주차장법 시행령', '제6조④, 부산 주차장 조례 별표7', '부설주차장 (용도변경)', `변경 전 ${pc.before}대 → 변경 후 ${pc.after}대, 차이 ${pc.add}대` + (pc.exempt ? ` — 사용승인 ${pc.yrs}년 경과·연면적 1천㎡ 미만이라 추가 확보 면제 (제6조④1호, 공연장·집회장·관람장·위락·다세대·다가구로 변경 시 제외)` : pc.add ? ' 추가 확보 필요' : ''), pc.exempt || !pc.add ? 'ok' : 'chk');
+  else if (pk.ug) add('주택건설기준·주차장조례', '규정 제27조, 부산 별표7 제5호', '부설주차장', `필요 ${pk.need}대 / 지하 ${pk.ug}층 약 ${pk.cap}대 (지하 건폐 가정, 개략)`, pk.cap < pk.need ? 'no' : 'chk');
   else add('주차장조례', '제14조 별표7', '부설주차장', `필요 ${pk.need}대 / 배치 가능(개략) ${pk.cap}대` + (pk.house ? ` · 다가구 ${pk.house.units}세대×${pk.house.each}㎡${pk.house.assumed ? '(가정값 — 세대수 입력 필요)' : ''}` : ''), pk.cap < pk.need ? 'no' : pk.house && pk.house.assumed ? 'chk' : 'ok');
   if (pk.accessible) add('주차장조례', '제16조', '장애인 전용주차', `${pk.accessible}대 이상 (3%)`, 'chk');
   if (pk.house) {
@@ -473,5 +499,5 @@ function schedule(p, alt) {
   return { rows, total: r1(t) };
 }
 
-g.DLS = Object.assign(g.DLS || {}, { exWork, PHASES_EX, existingAlt, landscapeCase, EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
+g.DLS = Object.assign(g.DLS || {}, { calc_setbacks: setbacks, exWork, PHASES_EX, existingAlt, landscapeCase, EST_ITEMS, EST_NOTES, estimate, sunProfile, sunOn, household, zoneLimit, PY, ZONES, ZONE_SRC, USES, DEFAULTS, JUDGE, PHASES, r1, sunApplies, sunSetback, newProject, siteRect, envelope, northLimit, alts, lawRows, costs, schedule, landscapeRate });
 })(typeof window !== 'undefined' ? window : globalThis);
