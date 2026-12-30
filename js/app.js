@@ -76,6 +76,7 @@ function jsonp(url) {
     document.head.appendChild(s);
   });
 }
+D.vw = { jsonp, key: vwKey, domain: vwDomain };
 async function lookup(p) {
   const key = vwKey(), domain = vwDomain();
   if (!key) { toast('설정에서 브이월드 인증키를 먼저 넣어주세요'); return; }
@@ -92,7 +93,9 @@ async function lookup(p) {
     const ringOf = f => (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates[0][0] : f.geometry.coordinates[0]);
     // 추가 필지: 지번만 적어도 주 필지 주소의 시·군·동을 붙여서 찾는다
     const extra = [], missed = [];
-    if (parcel) {
+    if (parcel && Array.isArray(p.pick) && p.pick.length) {   // 지도에서 영역으로 고른 필지: 다시 찾지 않고 그대로
+      p.pick.forEach(x => { if (x.pnu !== parcel.properties.pnu) extra.push({ properties: { pnu: x.pnu, jibun: x.jibun, addr: x.addr }, geometry: { type: 'Polygon', coordinates: [x.ring] } }); });
+    } else if (parcel) {
       const base = String(p.addr).replace(/\s*(산\s*)?\d[\d-]*\s*$/, '').trim();
       const upto = String(p.addr).replace(/\S+(동|리|가)\s+(산\s*)?\d[\d-]*\s*$/, '').trim();
       for (const raw of (Array.isArray(p.addrs) ? p.addrs : []).map(x => String(x || '').trim()).filter(x => /\d/.test(x))) {
@@ -134,7 +137,9 @@ async function lookup(p) {
     if (ring) {
       const cx = ring.reduce((t, c) => t + c[0], 0) / ring.length, cy = ring.reduce((t, c) => t + c[1], 0) / ring.length;
       const small = ring.map(c => `${(cx + (c[0] - cx) * 0.97).toFixed(7)} ${(cy + (c[1] - cy) * 0.97).toFixed(7)}`);
-      if (small.length < 60) geom = `POLYGON((${small.join(',')}))`;
+      let use = small.slice(0, -1);
+      if (use.length >= 60) { const st = Math.ceil(use.length / 55); use = use.filter((_, i) => i % st === 0); }   // 넓은 영역은 꼭짓점을 줄여 조회
+      if (use.length >= 3) geom = `POLYGON((${use.concat([use[0]]).join(',')}))`;
     }
     const result = {};
     const one = async ([id]) => {
@@ -874,7 +879,7 @@ S.change = (p, c) => { if (!window.DLS_LAW) loadLaw().then(() => route()); retur
 { const _site = S.site; S.site = (p, c) => _site(p, c) + (D.bldreg ? D.bldreg.card(p, D) : '') + (D.hyeonhwang && D.bldreg && D.bldreg.existing(p) ? D.hyeonhwang.card(p) : '') + (D.landinfo ? D.landinfo.card(p, eumUrl(p)) : '') + (D.folder && D.folder.connected() ? `<div class="card" style="margin-top:14px"><div class="ttl"><h3>저장 폴더</h3><button class="btn g" data-fd="reset">폴더 다시 찾기</button></div><p style="color:var(--sub);margin:0;font-size:13.5px">${D.folder.pathLine(p) ? h(D.folder.pathLine(p)) : '첫 출력 때 지번으로 D:\\01 Projects 의 프로젝트 폴더를 찾아 그 안 검토 폴더에 저장합니다'}</p></div>` : ''); }
 if (D.outs) D.outs.init({ db: () => db, save, route, download, toast, current: () => (current() || {}).id || '' });
 if (D.folder) D.folder.init({ route, toast, save, current });
-if (D.parcels) D.parcels.init({ route, save, current });
+if (D.parcels) D.parcels.init({ route, save, current, toast });
 if (D.kbclaw) D.kbclaw.init({ route, save, current });
 if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
