@@ -19,7 +19,18 @@ const STEPS = [['site', '대지정보'], ['law', '법규검토'], ['scale', '규
 // 대수선·용도변경처럼 규모를 늘리지 않는 기존 건물 작업은 최대 규모·일조·배치 대신 변경 검토
 const STEPS_EX = [['site', '대지정보'], ['change', '변경검토'], ['law', '법규검토'], ['sketch', '스케치업'], ['check', '체크리스트'], ['cost', '공사비·일정'], ['report', '건축주 보고서']];
 const exOnlyP = p => !!(D.bldreg && D.bldreg.existing(p) && !D.bldreg.grows(p));
-const stepsOf = p => (exOnlyP(p) ? STEPS_EX : STEPS);
+// 검토 유형: 일반 건축물 / 공동주택·주상복합 / 호텔·업무 등 개발사업
+const PTYPES = [['gen', '일반 건축물'], ['apt', '공동주택·주상복합'], ['dev', '호텔·업무·상업 개발']];
+const ptypeOf = p => (exOnlyP(p) ? 'ex' : p.ptype || 'gen');
+const LABEL = { site: '대지정보', law: '법규검토', check: '체크리스트', scale: '규모검토', sun: '일조사선', plan: '배치대안', sketch: '스케치업', cost: '공사비·일정', report: '건축주 보고서', change: '변경검토', apt: '공동주택 기준', bonus: '최대규모·인센티브', feas: '사업수지' };
+const GROUPS = {
+  gen: [['대지', ['site']], ['법규', ['law', 'check']], ['계획', ['scale', 'sun', 'plan', 'sketch']], ['사업비', ['cost']], ['보고서', ['report']]],
+  apt: [['대지', ['site']], ['법규', ['law', 'apt', 'check']], ['계획', ['bonus', 'sun', 'plan', 'sketch']], ['사업성', ['feas', 'cost']], ['보고서', ['report']]],
+  dev: [['대지', ['site']], ['법규', ['law', 'check']], ['계획', ['bonus', 'scale', 'sun', 'plan', 'sketch']], ['사업성', ['feas', 'cost']], ['보고서', ['report']]],
+  ex: [['대지', ['site']], ['검토', ['change', 'law', 'check']], ['공사비', ['cost']], ['모델', ['sketch']], ['보고서', ['report']]]
+};
+const groupsOf = p => GROUPS[ptypeOf(p)] || GROUPS.gen;
+const stepsOf = p => groupsOf(p).flatMap(([, ks]) => ks.map(k => [k, LABEL[k]]));
 const $ = s => document.querySelector(s), V = $('#view');
 const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v, d) => Number(v).toLocaleString('ko-KR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
@@ -458,7 +469,7 @@ const S = {
   site: (p, c) => `<div class="grid g2"><div class="card"><div class="ttl"><h3>대지 · 도로</h3><div class="row"><button class="btn g" data-act="lookup">브이월드 조회</button><a class="btn g" target="_blank" rel="noopener" href="${eumUrl(p)}">토지이음 열기</a></div></div><div class="fig">${planSvg(p, c.alt, '대지')}</div>
    <p class="sample" style="margin:10px 0 0">${p.polygon && p.fit && D.bldreg && D.bldreg.existing(p) && (p.bldPolys || []).some(b => b.on) ? `일점쇄선은 지적 경계, 굵은 선은 기존 건물(국토부 건물도형)입니다. 빗금은 대지 안의 현황 공지이고 숫자는 건물 벽에서 경계까지 거리입니다. 건물 위치는 항공사진과 맞춰 확인했으며 건폐율·용적률은 건축물대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로 폭은 주변 지적도(지목 도로)에서 쟀습니다.' : ''}` : p.polygon ? (p.fit ? `지적 경계를 실측 그대로 표시합니다. 점선은 경계 안에 들어가는 가장 큰 사각형(${p.fit.w}×${p.fit.d}m)이고 건물은 그 안에 배치합니다. 건폐율·용적률은 대장 면적 기준입니다.${p.roadSrc === 'vworld' ? ' 도로는 주변 지적도(지목 도로)에서 폭을 재서 넣었습니다.' : ''}` : '브이월드 지적 경계를 면적에 맞춰 표시합니다. 규모 계산은 외접 사각형 기준입니다.') : '가로·세로로 만든 사각형 대지입니다.'}</p></div>
    <div class="card"><div class="ttl"><h3>대지 조건</h3><span class="chip">입력하면 바로 반영</span></div>
-   ${inp(p, 'name', '프로젝트명')}${D.bldreg ? D.bldreg.kindFields(p) : ''}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
+   ${inp(p, 'name', '프로젝트명')}<div class="f"><span>검토 유형</span><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">${PTYPES.map(([k, l]) => `<button class="chip${(p.ptype || 'gen') === k ? ' on' : ''}" data-ptype="${k}">${l}</button>`).join('')}</div></div>${D.bldreg ? D.bldreg.kindFields(p) : ''}${inp(p, 'addr', '지번 주소')}${D.parcels ? D.parcels.fields(p) : ''}
    <div class="two">${inp(p, 'area', '대지면적(㎡)', 'number')}${inp(p, 'jimok', '지목')}</div>
    ${sel(p, 'zone', '용도지역', Object.keys(D.ZONES))}${inp(p, 'district', '지구·구역 (지구단위계획 등)')}
    <div class="two">${inp(p, 'width', '대지 가로(동서, m)', 'number')}${inp(p, 'depth', '대지 세로(남북, m)', 'number')}</div>
@@ -549,6 +560,10 @@ function reportPages(p, c) {
     [`사업비 · 일정 (약 ${c.sch.total}개월)`, `<div class="pgrid"><div><table class="pt">${['항목', '산정 기준', '금액(만원)'].map(x => `<th>${x}</th>`).join('')}${c.cost.items.map(r => `<tr><td><b>${h(r[0])}</b></td><td>${h(r[1])}</td><td class="n">${num(r[2])}</td></tr>`).join('')}<tr class="sum"><td>합계</td><td></td><td class="n">${num(c.cost.total)}</td></tr></table><p class="pcap">개략 추정치 · 토지비·금융비용·부가세 제외</p></div>
       <div><table class="pt">${['단계', '기간', '개월'].map(x => `<th>${x}</th>`).join('')}${c.sch.rows.map(r => `<tr><td><b>${h(r.label)}</b></td><td>${h(r.from)} ~ ${h(r.to)}</td><td class="n">${r.len}</td></tr>`).join('')}</table>${gantt(c)}</div></div>`]
   ];
+  if (!exOnlyP(p) && /apt|dev/.test(p.ptype || '') && D.devel) {   // 개발사업: 최대규모·인센티브와 사업수지 장
+    const at = Math.max(1, pages.findIndex(pg => pg && /^사업비/.test(pg[0])));
+    pages.splice(at, 0, ['사업성 검토 — 최대 규모 · 시나리오별 수지', D.devel.report(p, Object.assign({ settings: db.settings }, c))]);
+  }
   if (exOnlyP(p)) {   // 대수선·용도변경: 배치대안·규모일조 대신 변경 검토
     for (let i = pages.length - 1; i >= 0; i--) if (pages[i] && /^배치 대안|^규모 · 일조/.test(pages[i][0])) pages.splice(i, 1);
     if (D.change && p.bld) pages.splice(1, 0, ['변경 검토 — 가능 여부 · 층별 용도 · 주차', D.change.report(p, c, D)]);
@@ -712,8 +727,10 @@ async function kbRender() {
 
 /* ---------- 라우팅 · 이벤트 ---------- */
 function nav(cur) {
-  const html = MENU.map(([k, l]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}">${icon(k)}<span>${l}</span></a>`).join('');
-  $('#nav').innerHTML = html; $('#btab').innerHTML = html;
+  const a = ([k, l]) => `<a href="#${k}" class="${cur === k ? 'on' : ''}">${icon(k)}<span>${l}</span></a>`;
+  const GR = [['업무', ['home', 'proj', 'comp', 'outs']], ['자료', ['lib', 'flow']], ['', ['out', 'set']]];
+  $('#nav').innerHTML = GR.map(([t, ks]) => `${t ? `<div class="navh">${t}</div>` : '<div class="navh"></div>'}${MENU.filter(m => ks.includes(m[0])).map(a).join('')}`).join('');
+  $('#btab').innerHTML = MENU.map(a).join('');
 }
 let last = '';
 function route() {
@@ -726,8 +743,9 @@ function route() {
     db.current = p.id;
     if (!p.visited.includes(st)) p.visited.push(st);
     save(); nav('proj');
-    V.innerHTML = `<div class="h ${st === 'report' ? 'noprint' : ''}"><div><h1>${h(p.name)}</h1><p>${h(p.addr)} · ${h(p.zone)}</p></div><div class="row noprint"><a class="btn g" href="#out">출력</a></div></div>
-    <nav class="steps">${SS.map(([s, l], i) => `<a href="#p-${p.id}-${s}" class="${s === st ? 'on' : p.visited.includes(s) ? 'done' : ''}"><span class="n">${i + 1}</span>${l}</a>`).join('')}</nav>
+    V.innerHTML = `<div class="h ${st === 'report' ? 'noprint' : ''}"><div><h1>${h(p.name)}</h1></div><div class="row noprint"><a class="btn g" href="#out">출력</a></div></div>
+    ${(() => { const G = groupsOf(p), gi = G.findIndex(([, ks]) => ks.includes(st)); return `<nav class="steps">${G.map(([gl, ks], i) => `<a href="#p-${p.id}-${ks[0]}" class="${i === gi ? 'on' : ks.every(k => p.visited.includes(k)) ? 'done' : ''}"><span class="n">${i + 1}</span>${gl}</a>`).join('')}</nav>${G[gi] && G[gi][1].length > 1 ? `<nav class="subtabs noprint">${G[gi][1].map(k => `<a href="#p-${p.id}-${k}" class="${k === st ? 'on' : ''}">${LABEL[k]}</a>`).join('')}</nav>` : ''}`; })()}
+    <div class="pagehead noprint"><h2>${LABEL[st]}</h2><span class="sample">${h(p.name)} · ${h(p.addr || '')} · ${h(p.zone || '')}${ptypeOf(p) !== 'gen' ? ' · ' + ({ apt: '공동주택·주상복합', dev: '개발사업', ex: '기존 건축물' }[ptypeOf(p)]) : ''}</span></div>
     ${S[st](p, calc(p))}
     <div class="row noprint" style="justify-content:space-between;margin-top:16px">${k > 0 ? `<a class="btn g" href="#p-${p.id}-${SS[k - 1][0]}">← ${SS[k - 1][1]}</a>` : '<span></span>'}${k < SS.length - 1 ? `<a class="btn" href="#p-${p.id}-${SS[k + 1][0]}">${SS[k + 1][1]} →</a>` : ''}</div>`;
   } else {
@@ -871,6 +889,9 @@ document.addEventListener('change', e => {
 });
 // 외주 관리 · 작업 폴더 · 화면 덧붙임
 PAGES.outs = () => (D.outs ? D.outs.page() : '');
+S.apt = (p, c) => (D.devel ? D.devel.aptPage(p, c) : '');
+S.bonus = (p, c) => (D.devel ? D.devel.bonusPage(p, c) : '');
+S.feas = (p, c) => (D.devel ? D.devel.feasPage(p, Object.assign({ settings: db.settings }, c)) : '');
 S.change = (p, c) => { if (!window.DLS_LAW) loadLaw().then(() => route()); return D.change ? D.change.page(p, c, D) : ''; };
 { const _set = PAGES.set; PAGES.set = () => _set() + (D.folder ? D.folder.card() : ''); }
 { const _cost = S.cost; S.cost = (p, c) => _cost(p, c) + (D.outs ? D.outs.card(p) : ''); }
@@ -885,6 +906,8 @@ if (D.uses) D.uses.init({ route, save, current });
 if (D.bldreg) D.bldreg.init({ route, save, current, toast, settings: () => db.settings });
 if (D.hyeonhwang) D.hyeonhwang.init({ route, save, current, toast });
 if (D.change) D.change.init({ route, save, current });
+if (D.devel) D.devel.init({ route, save, current });
+document.addEventListener('click', e => { const b = e.target.closest('[data-ptype]'); if (!b) return; const p = current(); if (!p) return; p.ptype = b.dataset.ptype; if (D.devel && p.ptype !== 'gen') { const d = D.devel.dv(p); if (p.ptype === 'dev' && !/hotel|office/.test(d.kind)) { d.kind = 'hotel'; d.mix = null; D.devel.dv(p); } if (p.ptype === 'apt' && /hotel|office/.test(d.kind)) { d.kind = 'mixed'; d.mix = null; D.devel.dv(p); } } p.updated = new Date().toISOString(); save(); route(); });
 if (D.sync) D.sync.init({ db: () => db, saveRaw, route, toast });
 window.addEventListener('hashchange', route);
 route();
